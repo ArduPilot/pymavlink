@@ -1384,6 +1384,10 @@ class mavtcpin(mavfile):
             self.port = None
             self.fd = self.listen.fileno()
             return ''
+        if not data and n != 0:
+            self.port.close()
+            self.port = None
+            self.fd = self.listen.fileno()
         return data
 
     def write(self, buf):
