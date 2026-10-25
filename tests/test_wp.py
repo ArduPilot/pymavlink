@@ -8,6 +8,7 @@ import contextlib
 import unittest
 from unittest import mock
 import os
+import math
 import tempfile
 from importlib.resources import files as importlib_files
 import sys
@@ -176,6 +177,25 @@ class MAVWPTest(unittest.TestCase):
 
         for i in range(loader.count()):
             self.assertEqual(loader.wp(i).z, loader2.wp(i).z)
+
+    def test_save_nan_yaw(self):
+        '''Write an unspecified yaw as NaN, the spelling Mission Planner reads.'''
+        loader = mavwp.MAVWPLoader()
+        for yaw in (float('nan'), 90.0):
+            loader.add(mavutil.mavlink.MAVLink_mission_item_message(
+                1, 1, 0, 3, mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
+                0, 1, 0.0, 0.0, 0.0, yaw, 47.0, 8.0, 50.0))
+
+        with tempfile.TemporaryDirectory() as directory:
+            filename = os.path.join(directory, 'mission.waypoints')
+            loader.save(filename)
+            with open(filename) as stream:
+                rows = [line.split('\t') for line in stream.read().splitlines()[1:]]
+            self.assertEqual([row[7] for row in rows], ['NaN', '90.000000'])
+            loaded = mavwp.MAVWPLoader()
+            loaded.load(filename)
+            self.assertTrue(math.isnan(loaded.wp(0).param4))
+            self.assertEqual(loaded.wp(1).param4, 90.0)
 
     def test_wp_is_loiter(self):
         '''test is_loiter method'''
