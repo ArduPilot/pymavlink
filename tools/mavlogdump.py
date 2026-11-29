@@ -146,7 +146,7 @@ def reduce_rate_msg(m, reduction_rate):
     return True
 
 if args.csv_sep == "tab":
-    args.csv_sep = ","
+    args.csv_sep = "\t"
 
 # swiped from DFReader.py
 def to_string(s):
