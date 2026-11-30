@@ -502,13 +502,10 @@ class mavfile:
         type can be a string or a list of strings'''
         if type is not None and not isinstance(type, list) and not isinstance(type, set):
             type = [type]
-        start_time = time.time()
+        start_time = time.monotonic()
         while True:
             if timeout is not None:
-                now = time.time()
-                if now < start_time:
-                    start_time = now # If an external process rolls back system time, we should not spin forever.
-                if start_time + timeout < time.time():
+                if start_time + timeout < time.monotonic():
                     return None
             m = self.recv_msg()
             if m is None:
@@ -560,10 +557,10 @@ class mavfile:
 
     def param_fetch_all(self):
         '''initiate fetch of all parameters'''
-        if time.time() - self.param_fetch_start < 2.0:
+        if self.param_fetch_start != 0 and time.monotonic() - self.param_fetch_start < 2.0:
             # don't fetch too often
             return
-        self.param_fetch_start = time.time()
+        self.param_fetch_start = time.monotonic()
         self.mav.param_request_list_send(self.target_system, self.target_component)
 
     def param_fetch_one(self, name):
@@ -1036,7 +1033,7 @@ class mavudp(mavfile):
             raise
         if self.udp_server:
             self.clients.add(new_addr)
-            self.clients_last_alive[new_addr] = time.time()
+            self.clients_last_alive[new_addr] = time.monotonic()
         elif self.broadcast:
             self.last_address = new_addr
         return data
@@ -1044,7 +1041,7 @@ class mavudp(mavfile):
     def write(self, buf):
         try:
             if self.udp_server:
-                current_time = time.time()
+                current_time = time.monotonic()
                 to_remove = set()
                 for address in self.clients:
                     if len(self.clients) == 1 or self.timeout <= 0 or self.clients_last_alive[address] + self.timeout > current_time:
@@ -2163,21 +2160,17 @@ class periodic_event:
     '''a class for fixed frequency events'''
     def __init__(self, frequency):
         self.frequency = float(frequency)
-        self.last_time = time.time()
+        self.last_time = time.monotonic()
 
     def force(self):
         '''force immediate triggering'''
-        self.last_time = 0
+        self.last_time = None
         
     def trigger(self):
         '''return True if we should trigger now'''
-        tnow = time.time()
+        tnow = time.monotonic()
 
-        if tnow < self.last_time:
-            print("Warning, time moved backwards. Restarting timer.")
-            self.last_time = tnow
-
-        if self.last_time + (1.0/self.frequency) <= tnow:
+        if self.last_time is None or self.last_time + (1.0/self.frequency) <= tnow:
             self.last_time = tnow
             return True
         return False
@@ -2655,8 +2648,8 @@ class MavlinkSerialPort:
         def _recv(self):
                 '''read some bytes into self.buf'''
                 from . import mavutil
-                start_time = time.time()
-                while time.time() < start_time + self.timeout:
+                start_time = time.monotonic()
+                while time.monotonic() < start_time + self.timeout:
                         m = self.mav.recv_match(condition='SERIAL_CONTROL.count!=0',
                                                 type='SERIAL_CONTROL', blocking=False, timeout=0)
                         if m is not None and m.count != 0:
