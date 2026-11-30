@@ -203,6 +203,7 @@ class mavfile:
         self.logfile = None
         self.logfile_raw = None
         self.start_time = time.time()
+        self.start_time_monotonic = time.monotonic()
         self.message_hooks = []
         self.idle_hooks = []
         self.uptime = 0.0
@@ -384,6 +385,8 @@ class mavfile:
                 msg._timestamp = self.uptime
             else:
                 msg._timestamp = self._timestamp
+        else:
+            msg._timestamp_monotonic = time.monotonic()
 
         src_system = msg.get_srcSystem()
         src_component = msg.get_srcComponent()
@@ -576,8 +579,12 @@ class mavfile:
     def time_since(self, mtype):
         '''return the time since the last message of type mtype was received'''
         if not mtype in self.messages:
-            return time.time() - self.start_time
-        return time.time() - self.messages[mtype]._timestamp
+            return time.monotonic() - self.start_time_monotonic
+        msg = self.messages[mtype]
+        ts_monotonic = getattr(msg, '_timestamp_monotonic', None)
+        if ts_monotonic is not None:
+            return time.monotonic() - ts_monotonic
+        return time.time() - msg._timestamp
 
     def param_set_send(self, parm_name, parm_value, parm_type=None):
         '''wrapper for parameter set'''
