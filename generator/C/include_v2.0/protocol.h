@@ -394,14 +394,46 @@ _MAV_PUT_ARRAY(int64_t,  i64)
 _MAV_PUT_ARRAY(float,    f)
 _MAV_PUT_ARRAY(double,   d)
 
+#if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
+/*
+  MAVLink 2 trims trailing zero bytes from the payload, so a field may lie
+  wholly or partly beyond msg->len. The bytes there are not guaranteed to
+  be zero (finalize puts the CRC right after the payload, for example), so
+  copy only the received bytes and zero-fill the rest. This matches the
+  memset()/memcpy() decode used when no byte swap or field copy is needed.
+*/
+static inline void _mav_get_payload_bytes(const mavlink_message_t *msg, char *dst, uint8_t ofs, uint16_t n)
+{
+	uint16_t received = msg->len > ofs ? msg->len - ofs : 0;
+	if (received > n) {
+		received = n;
+	}
+	memcpy(dst, &_MAV_PAYLOAD(msg)[ofs], received);
+	memset(&dst[received], 0, n - received);
+}
+
+static inline char _MAV_RETURN_char(const mavlink_message_t *msg, uint8_t ofs)
+{
+	return ofs < msg->len ? (char)_MAV_PAYLOAD(msg)[ofs] : 0;
+}
+static inline int8_t _MAV_RETURN_int8_t(const mavlink_message_t *msg, uint8_t ofs)
+{
+	return ofs < msg->len ? (int8_t)_MAV_PAYLOAD(msg)[ofs] : 0;
+}
+static inline uint8_t _MAV_RETURN_uint8_t(const mavlink_message_t *msg, uint8_t ofs)
+{
+	return ofs < msg->len ? (uint8_t)_MAV_PAYLOAD(msg)[ofs] : 0;
+}
+#else
 #define _MAV_RETURN_char(msg, wire_offset)             (char)_MAV_PAYLOAD(msg)[wire_offset]
 #define _MAV_RETURN_int8_t(msg, wire_offset)   (int8_t)_MAV_PAYLOAD(msg)[wire_offset]
 #define _MAV_RETURN_uint8_t(msg, wire_offset) (uint8_t)_MAV_PAYLOAD(msg)[wire_offset]
+#endif
 
 #if MAVLINK_NEED_BYTE_SWAP
 #define _MAV_MSG_RETURN_TYPE(TYPE, SIZE) \
 static inline TYPE _MAV_RETURN_## TYPE(const mavlink_message_t *msg, uint8_t ofs) \
-{ TYPE r; byte_swap_## SIZE((char*)&r, &_MAV_PAYLOAD(msg)[ofs]); return r; }
+{ TYPE r; char b[SIZE]; _mav_get_payload_bytes(msg, b, ofs, SIZE); byte_swap_## SIZE((char*)&r, b); return r; }
 
 _MAV_MSG_RETURN_TYPE(uint16_t, 2)
 _MAV_MSG_RETURN_TYPE(int16_t,  2)
@@ -415,7 +447,7 @@ _MAV_MSG_RETURN_TYPE(double,   8)
 #elif !MAVLINK_ALIGNED_FIELDS
 #define _MAV_MSG_RETURN_TYPE(TYPE, SIZE) \
 static inline TYPE _MAV_RETURN_## TYPE(const mavlink_message_t *msg, uint8_t ofs) \
-{ TYPE r; byte_copy_## SIZE((char*)&r, &_MAV_PAYLOAD(msg)[ofs]); return r; }
+{ TYPE r; _mav_get_payload_bytes(msg, (char*)&r, ofs, SIZE); return r; }
 
 _MAV_MSG_RETURN_TYPE(uint16_t, 2)
 _MAV_MSG_RETURN_TYPE(int16_t,  2)
@@ -440,24 +472,30 @@ _MAV_MSG_RETURN_TYPE(float)
 _MAV_MSG_RETURN_TYPE(double)
 #endif // MAVLINK_NEED_BYTE_SWAP
 
+#if MAVLINK_NEED_BYTE_SWAP || !MAVLINK_ALIGNED_FIELDS
+#define _MAV_COPY_BYTE_ARRAY(msg, value, wire_offset, n) _mav_get_payload_bytes(msg, (char *)(value), wire_offset, n)
+#else
+#define _MAV_COPY_BYTE_ARRAY(msg, value, wire_offset, n) memcpy(value, &_MAV_PAYLOAD(msg)[wire_offset], n)
+#endif
+
 static inline uint16_t _MAV_RETURN_char_array(const mavlink_message_t *msg, char *value, 
 						     uint8_t array_length, uint8_t wire_offset)
 {
-	memcpy(value, &_MAV_PAYLOAD(msg)[wire_offset], array_length);
+	_MAV_COPY_BYTE_ARRAY(msg, value, wire_offset, array_length);
 	return array_length;
 }
 
 static inline uint16_t _MAV_RETURN_uint8_t_array(const mavlink_message_t *msg, uint8_t *value, 
 							uint8_t array_length, uint8_t wire_offset)
 {
-	memcpy(value, &_MAV_PAYLOAD(msg)[wire_offset], array_length);
+	_MAV_COPY_BYTE_ARRAY(msg, value, wire_offset, array_length);
 	return array_length;
 }
 
 static inline uint16_t _MAV_RETURN_int8_t_array(const mavlink_message_t *msg, int8_t *value, 
 						       uint8_t array_length, uint8_t wire_offset)
 {
-	memcpy(value, &_MAV_PAYLOAD(msg)[wire_offset], array_length);
+	_MAV_COPY_BYTE_ARRAY(msg, value, wire_offset, array_length);
 	return array_length;
 }
 
@@ -477,7 +515,7 @@ static inline uint16_t _MAV_RETURN_## TYPE ##_array(const mavlink_message_t *msg
 static inline uint16_t _MAV_RETURN_## TYPE ##_array(const mavlink_message_t *msg, TYPE *value, \
 							 uint8_t array_length, uint8_t wire_offset) \
 { \
-	memcpy(value, &_MAV_PAYLOAD(msg)[wire_offset], array_length*sizeof(TYPE)); \
+	_MAV_COPY_BYTE_ARRAY(msg, value, wire_offset, array_length*sizeof(TYPE)); \
 	return array_length*sizeof(TYPE); \
 }
 #endif
@@ -490,3 +528,5 @@ _MAV_RETURN_ARRAY(int32_t,  i32)
 _MAV_RETURN_ARRAY(int64_t,  i64)
 _MAV_RETURN_ARRAY(float,    f)
 _MAV_RETURN_ARRAY(double,   d)
+
+#undef _MAV_COPY_BYTE_ARRAY
