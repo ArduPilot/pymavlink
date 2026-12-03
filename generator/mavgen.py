@@ -244,6 +244,12 @@ def mavgen(opts, args):
 
     # convert language option to lowercase and validate
     opts.language = opts.language.lower()
+
+    # The single-file generators (Python, JavaScript, WLua) open opts.output
+    # directly, so create its parent folder like the directory-based ones do
+    output_parent = os.path.dirname(opts.output)
+    if output_parent:
+        os.makedirs(output_parent, exist_ok=True)
     if opts.language == 'python3' or opts.language == 'python':
         from . import mavgen_python
         mavgen_python.generate(opts.output, xml)
