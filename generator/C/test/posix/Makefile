@@ -14,7 +14,7 @@ test:
 valgrindtest:
 	for p in ${ALLPROTOCOLS}; do make -f Makefile valgrindprogs TESTPROTOCOL=$$p || exit 1; done
 
-build: testmav2.0_${TESTPROTOCOL} testmav1.0_${TESTPROTOCOL} test_issues test_diagnostics test_diagnostics_be test_diagnostics_positive test_testsuite_diagnostics
+build: testmav2.0_${TESTPROTOCOL} testmav1.0_${TESTPROTOCOL} test_issues test_issues_unaligned test_issues_byteswap test_diagnostics test_diagnostics_be test_diagnostics_positive test_testsuite_diagnostics
 
 testprogs: testmav2.0_${TESTPROTOCOL} testmav1.0_${TESTPROTOCOL}
 	./testmav2.0_${TESTPROTOCOL}
@@ -25,7 +25,7 @@ valgrindprogs: testmav2.0_${TESTPROTOCOL} testmav1.0_${TESTPROTOCOL}
 	valgrind -q ./testmav1.0_${TESTPROTOCOL}
 
 clean:
-	rm -rf *.o *~ testmav1.0* testmav2.0* sha256_test test_issues test_diagnostics test_diagnostics_be test_testsuite_diagnostics
+	rm -rf *.o *~ testmav1.0* testmav2.0* sha256_test test_issues test_issues_unaligned test_issues_byteswap test_diagnostics test_diagnostics_be test_testsuite_diagnostics
 
 testmav1.0_${TESTPROTOCOL}: testmav.c $(COMMON)
 	$(CC) $(CFLAGS) -I../../include_v1.0 -I../../include_v1.0/${TESTPROTOCOL} -o $@ testmav.c
@@ -38,6 +38,13 @@ testmav1.0_ardupilotmega: testmav.c
 
 testmav2.0_ardupilotmega: testmav.c
 	$(CC) $(CFLAGS) -I../../include_v2.0 -I../../include_v2.0/ardupilotmega -o $@ testmav.c
+
+# the generated testsuite on the unaligned and the byte-swap (big-endian host) paths
+testmav2.0_ardupilotmega_unaligned: testmav.c
+	$(CC) $(CFLAGS) -DMAVLINK_ALIGNED_FIELDS=0 -I../../include_v2.0 -I../../include_v2.0/ardupilotmega -o $@ testmav.c
+
+testmav2.0_ardupilotmega_byteswap: testmav.c
+	$(CC) $(CFLAGS) -DNATIVE_BIG_ENDIAN -I../../include_v2.0 -I../../include_v2.0/ardupilotmega -o $@ testmav.c
 
 testmav1.0_common: testmav.c
 	$(CC) $(CFLAGS) -I../../include_v1.0 -I../../include_v1.0/common -o $@ testmav.c
@@ -56,6 +63,13 @@ parse_tlog: parse_tlog.c
 
 test_issues: test_issues.c
 	$(CC) $(CFLAGS) -I../../include_v2.0 -I../../include_v2.0/all -o $@ test_issues.c
+
+# the same tests on the unaligned and the byte-swap (big-endian host) paths
+test_issues_unaligned: test_issues.c
+	$(CC) $(CFLAGS) -DMAVLINK_ALIGNED_FIELDS=0 -I../../include_v2.0 -I../../include_v2.0/all -o $@ test_issues.c
+
+test_issues_byteswap: test_issues.c
+	$(CC) $(CFLAGS) -DNATIVE_BIG_ENDIAN -I../../include_v2.0 -I../../include_v2.0/all -o $@ test_issues.c
 
 test_diagnostics: test_diagnostics.c
 	$(CC) $(CFLAGS) -I../../include_v2.0 -I../../include_v2.0/all -o $@ test_diagnostics.c
