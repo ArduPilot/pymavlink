@@ -1273,6 +1273,25 @@ MAVLINK_HELPER void _mavlink_send_uart(mavlink_channel_t chan, const char *buf, 
 }
 #endif // MAVLINK_USE_CONVENIENCE_FUNCTIONS
 
+/**
+ * @brief Copy a string field and NUL-terminate it
+ *
+ * char[N] and uint8_t[N] string fields are NUL-terminated only when the
+ * string is shorter than the field.  Use the mavlink_string_copy(dst, field)
+ * macro in protocol.h, which supplies len from the field's type.
+ *
+ * @param dst buffer of at least len+1 bytes
+ * @param src the field
+ * @param len length of the field
+ * @return dst
+ */
+MAVLINK_HELPER char *_mavlink_string_copy(char *dst, const void *src, uint16_t len)
+{
+	memcpy(dst, src, len);
+	dst[len] = '\0';
+	return dst;
+}
+
 #ifdef MAVLINK_USE_CXX_NAMESPACE
 } // namespace mavlink
 #endif
