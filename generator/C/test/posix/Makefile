@@ -83,7 +83,8 @@ test_testsuite_diagnostics: test_testsuite_diagnostics.c testmav.c ../../include
 # C++11 with the helpers compiled once (MAVLINK_SEPARATE_HELPERS); -Wvla
 # checks MAVLINK_STRING never declares a variable-length array.  Passing a
 # pointer where a field is expected must fail to compile, with the helpers'
-# own diagnostic rather than some unrelated error.
+# own diagnostic rather than some unrelated error (matching only the wording
+# gcc and clang share: clang omits the argument list g++ prints).
 STRING_HELPERS_FLAGS = $(CFLAGS) -Wextra -Wvla -I../../include_v2.0 -I../../include_v2.0/common
 
 .PHONY: test_string_helpers
@@ -99,4 +100,4 @@ test_string_helpers: test_string_helpers.c test_string_helpers_sep.c
 	! LC_ALL=C $(CC) $(STRING_HELPERS_FLAGS) -std=c11 -DTEST_STRING_POINTER_MUST_FAIL -c -o /dev/null test_string_helpers.c > $@_neg_c.log 2>&1
 	grep -q _mav_string_field_must_be_an_array $@_neg_c.log
 	! LC_ALL=C $(CXX) $(STRING_HELPERS_FLAGS) -x c++ -std=c++11 -DTEST_STRING_POINTER_MUST_FAIL -c -o /dev/null test_string_helpers.c > $@_neg_cxx.log 2>&1
-	grep -q "_mav_string_len(const char\*" $@_neg_cxx.log
+	grep -q "no matching function for call to '_mav_string_len" $@_neg_cxx.log
