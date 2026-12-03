@@ -249,8 +249,11 @@ static inline uint8_t mavlink_msg_target_field(uint32_t target_system)
 */
 #if defined(__cplusplus) && __cplusplus >= 201103L
 extern "C++" {
-template <size_t N> constexpr size_t _mav_string_len(const char (&)[N]) { return N; }
-template <size_t N> constexpr size_t _mav_string_len(const uint8_t (&)[N]) { return N; }
+// declared only, never called: MAVLINK_STRING_LEN takes sizeof() of the
+// result, which does not evaluate the field expression, so the length is a
+// constant even when the field is reached through a pointer or reference
+template <size_t N> char (&_mav_string_len(const char (&)[N]))[N];
+template <size_t N> char (&_mav_string_len(const uint8_t (&)[N]))[N];
 
 template <size_t N>
 struct mavlink_string_t {
@@ -274,7 +277,7 @@ mavlink_string_t<N> mavlink_string(const uint8_t (&field)[N])
 	return ret;
 }
 } // extern "C++"
-#define MAVLINK_STRING_LEN(field) _mav_string_len(field)
+#define MAVLINK_STRING_LEN(field) sizeof(_mav_string_len(field))
 #elif !defined(__cplusplus) && (defined(__GNUC__) || defined(__clang__))
 #define MAVLINK_STRING_LEN(field) (sizeof(field) + 0 * sizeof(struct { \
 	int _mav_string_field_must_be_an_array : \
