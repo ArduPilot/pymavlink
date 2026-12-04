@@ -680,12 +680,15 @@ def check_duplicates(xml):
                 # enumerators, Python module constants), so the same name in
                 # two enums does not compile in C and silently takes the
                 # later value in Python.
+                if entry.end_marker:
+                    owner = "%s (generated end marker)" % enum.name
+                else:
+                    owner = "%s @ %s:%u" % (enum.name, entry.origin_file, entry.origin_line)
                 if entry.name in entry_owner:
-                    print("ERROR: Duplicate enum entry name %s in %s @ %s:%u\n\talso in %s" % (
-                        entry.name, enum.name, entry.origin_file, entry.origin_line,
-                        entry_owner[entry.name]))
+                    print("ERROR: Duplicate enum entry name %s: %s and %s" % (
+                        entry.name, entry_owner[entry.name], owner))
                     return True
-                entry_owner[entry.name] = "%s @ %s:%u" % (enum.name, entry.origin_file, entry.origin_line)
+                entry_owner[entry.name] = owner
 
     return False
 
