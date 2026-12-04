@@ -3,6 +3,7 @@
 
 import os
 import socket
+import sys
 import tempfile
 import threading
 import unittest
@@ -109,6 +110,9 @@ class TestMulticast(unittest.TestCase):
         try:
             # both directions stay on loopback: the sender's address is ours
             self.assertEqual(a.port_out.getsockname()[0], '127.0.0.1')
+            if sys.platform.startswith('linux'):
+                # and receive only what arrives on loopback (IP_MULTICAST_ALL)
+                self.assertEqual(a.port.getsockopt(socket.IPPROTO_IP, 49), 0)
             a.mav.heartbeat_send(0, 0, 0, 0, 0)
             b.mav.heartbeat_send(0, 0, 0, 0, 0)
             got_a = a.recv_match(type='HEARTBEAT', blocking=True, timeout=2)

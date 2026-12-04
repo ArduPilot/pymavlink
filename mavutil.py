@@ -1115,6 +1115,11 @@ class mavmcast(mavfile):
         else:
             mreq = socket.inet_aton(mcast_ip) + socket.inet_aton(mcast_if)
         self.port.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        if mcast_if is not None and sys.platform.startswith('linux'):
+            # Linux otherwise delivers the group from every interface any
+            # socket on the host joined it on.  IP_MULTICAST_ALL is 49;
+            # Python has no constant for it
+            self.port.setsockopt(socket.IPPROTO_IP, getattr(socket, 'IP_MULTICAST_ALL', 49), 0)
         self.port.setblocking(False)
         set_close_on_exec(self.port.fileno())
 
