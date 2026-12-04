@@ -5,7 +5,7 @@
 Unit tests for the rotmat library
 """
 
-from math import radians, degrees
+from math import radians, degrees, isnan
 import unittest
 import random
 import numpy as np
@@ -52,6 +52,19 @@ class VectorTest(unittest.TestCase):
         np.testing.assert_almost_equal(v2.length(), 4.358898943540674)
         assert v2.normalized().close(Vector3(0.23, 0.69, 0.69), tol=1e-2)
         np.testing.assert_almost_equal(v1.angle(v2), 1.693733631245806)
+
+    def test_angle_parallel(self):
+        """angle() of (anti)parallel vectors, where rounding puts the cosine outside [-1, 1]"""
+        v = Vector3(1, 1, 1)
+        assert v.angle(v) == 0.0
+        np.testing.assert_almost_equal(v.angle(-v), np.pi)
+        v = Vector3(-406.1404132257651, -471.65252347799367, 335.7651039198697)
+        np.testing.assert_almost_equal(v.angle(v * 4.384393972260028), 0.0)
+        m = Matrix3()
+        m.from_two_vectors(Vector3(1, 1, 1), Vector3(2, 2, 2))
+        assert m.close(Matrix3())
+        # NaN must not be clamped into a valid angle
+        assert isnan(Vector3(float('nan'), 0, 0).angle(v))
 
 
 class MatrixTest(unittest.TestCase):
@@ -161,6 +174,16 @@ class MatrixTest(unittest.TestCase):
         v2 = Vector3(degrees(r3),degrees(p3),degrees(y3))
         diff = v1 - v2
         assert diff.length() < 1.0e-12
+
+    def test_euler312_roll_limit(self):
+        '''to_euler312() at +90 deg of roll, where c.y rounds to just above 1'''
+        m = Matrix3()
+        m.from_euler312(1.4059239223721185, 0, 0)
+        m2 = Matrix3()
+        m2.from_euler312(0.16487240442277806, 0, 0)
+        m = m * m2
+        (r, p, y) = m.to_euler312()
+        np.testing.assert_almost_equal(degrees(r), 90.0)
 
     def test_matrixops(self):
         m1 = Matrix3(Vector3(1, 0, 0), Vector3(1, 5, 0), Vector3(1, 0, -7))

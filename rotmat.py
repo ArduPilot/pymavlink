@@ -123,7 +123,14 @@ class Vector3(object):
 
     def angle(self, v):
         '''return the angle between this vector and another vector'''
-        return acos((self * v) / (self.length() * v.length()))
+        cos_angle = (self * v) / (self.length() * v.length())
+        # rounding can push the cosine just outside [-1, 1] for (anti)parallel
+        # vectors; only clamp when acos() rejects it, so the common in-range
+        # call costs no more than before
+        try:
+            return acos(cos_angle)
+        except ValueError:
+            return acos(max(min(cos_angle, 1.0), -1.0))
 
     def normalized(self):
         return self.__div__(self.length())
@@ -217,7 +224,12 @@ class Matrix3(object):
         T13 = self.c.x
         T33 = self.c.z
         yaw = atan2(-T21, T22)
-        roll = asin(T23)
+        # rounding can push T23 just outside [-1, 1] at 90 degrees of roll;
+        # clamp only on failure to keep the common case fast
+        try:
+            roll = asin(T23)
+        except ValueError:
+            roll = asin(max(min(T23, 1.0), -1.0))
         pitch = atan2(-T13, T33)
         return (roll, pitch, yaw)
 
