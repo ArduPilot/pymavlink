@@ -2136,7 +2136,9 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
     # list of suffixes to prevent setting DOS paths as UDP sockets
     logsuffixes = ['mavlink', 'log', 'raw', 'tlog' ]
     suffix = device.split('.')[-1].lower()
-    if device.find(':') != -1 and not suffix in logsuffixes:
+    # A colon in a filesystem path can be part of a serial device's ID.
+    if (device.find(':') != -1 and not suffix in logsuffixes
+            and '/' not in device and '\\' not in device):
         return mavudp(device, source_system=source_system, source_component=source_component, input=input, use_native=use_native)
     if os.path.isfile(device):
         if device.endswith(".elf") or device.find("/bin/") != -1:
