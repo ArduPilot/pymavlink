@@ -10,6 +10,7 @@ from unittest import mock
 import os
 import math
 import tempfile
+import json
 from importlib.resources import files as importlib_files
 import sys
 
@@ -196,6 +197,138 @@ class MAVWPTest(unittest.TestCase):
             loaded.load(filename)
             self.assertTrue(math.isnan(loaded.wp(0).param4))
             self.assertEqual(loaded.wp(1).param4, 90.0)
+
+    def plan_filepath(self):
+        return importlib_files(__spec__.parent).joinpath("mission.plan")
+
+    def write_plan(self, directory, mission_items):
+        '''write a plan file holding mission_items, returns its path'''
+        with open(self.plan_filepath()) as f:
+            plan = json.load(f)
+        plan["mission"]["items"] = mission_items
+        filename = os.path.join(directory, "test.plan")
+        with open(filename, "w") as f:
+            json.dump(plan, f)
+        return filename
+
+    def test_load_plan(self):
+        '''test loading the mission from a QGroundControl .plan file'''
+        loader = mavwp.MAVWPLoader()
+        self.assertEqual(loader.load(self.plan_filepath()), 6)
+
+        # the planned home position becomes item 0, as in QGC WPL files
+        home = loader.wp(0)
+        self.assertEqual(home.command, mavutil.mavlink.MAV_CMD_NAV_WAYPOINT)
+        self.assertEqual(home.frame, mavutil.mavlink.MAV_FRAME_GLOBAL)
+        self.assertEqual(home.current, 1)
+        self.assertEqual((home.x, home.y, home.z), (-35.3632, 149.1652, 584))
+
+        takeoff = loader.wp(1)
+        self.assertEqual(takeoff.seq, 1)
+        self.assertEqual(takeoff.command, mavutil.mavlink.MAV_CMD_NAV_TAKEOFF)
+        self.assertEqual(takeoff.frame, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT)
+        self.assertEqual(takeoff.current, 0)
+        self.assertEqual(takeoff.autocontinue, 1)
+        self.assertEqual((takeoff.x, takeoff.y, takeoff.z), (-35.3625, 149.1652, 30))
+        # a null param is NaN
+        self.assertTrue(math.isnan(takeoff.param4))
+
+        waypoint = loader.wp(3)
+        self.assertEqual(waypoint.frame, mavutil.mavlink.MAV_FRAME_GLOBAL)
+        self.assertEqual((waypoint.param1, waypoint.param4, waypoint.z), (5, 90, 640))
+
+        do_jump = loader.wp(4)
+        self.assertEqual(do_jump.command, mavutil.mavlink.MAV_CMD_DO_JUMP)
+        self.assertEqual((do_jump.param1, do_jump.param2), (2, 3))
+        self.assertEqual(loader.wp(5).command, mavutil.mavlink.MAV_CMD_NAV_RETURN_TO_LAUNCH)
+
+    def test_load_plan_do_jump_id(self):
+        '''a DO_JUMP in a plan file targets a doJumpId, which need not be
+        the sequence number'''
+        WP = mavutil.mavlink.MAV_CMD_NAV_WAYPOINT
+        items = []
+        for (jump_id, command, param1) in [(10, WP, 0),
+                                           (20, WP, 0),
+                                           (30, mavutil.mavlink.MAV_CMD_DO_JUMP, 20)]:
+            items.append({"autoContinue": True, "command": command, "doJumpId": jump_id,
+                          "frame": 3, "params": [param1, 1, 0, 0, -35.36, 149.16, 50],
+                          "type": "SimpleItem"})
+        loader = mavwp.MAVWPLoader()
+        with tempfile.TemporaryDirectory() as directory:
+            loader.load(self.write_plan(directory, items))
+            self.assertEqual(loader.wp(3).param1, 2)
+
+            items[2]["params"][0] = 40
+            with self.assertRaises(mavwp.MAVWPError):
+                loader.load(self.write_plan(directory, items))
+
+    def test_load_plan_complex_item(self):
+        '''complex items such as surveys are not supported'''
+        loader = mavwp.MAVWPLoader()
+        survey = {"type": "ComplexItem", "complexItemType": "survey", "version": 5}
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaisesRegex(mavwp.MAVWPError, "survey"):
+                loader.load(self.write_plan(directory, [survey]))
+            with self.assertRaisesRegex(mavwp.MAVWPError, "invalid plan file"):
+                loader.load(self.write_plan(directory, [{"type": "SimpleItem"}]))
+
+    def assert_same_items(self, loader1, loader2):
+        self.assertEqual(loader1.count(), loader2.count())
+        for i in range(loader1.count()):
+            w1 = loader1.wp(i)
+            w2 = loader2.wp(i)
+            for field in ['seq', 'frame', 'command', 'current', 'autocontinue',
+                          'param1', 'param2', 'param3', 'param4', 'x', 'y', 'z']:
+                v1 = getattr(w1, field)
+                v2 = getattr(w2, field)
+                if isinstance(v1, float) and math.isnan(v1):
+                    self.assertTrue(math.isnan(v2), "item %u %s" % (i, field))
+                else:
+                    self.assertAlmostEqual(v1, v2, places=5, msg="item %u %s" % (i, field))
+
+    def test_save_plan(self):
+        '''a mission saved as a plan file loads back unchanged, and
+        loads as it does from a QGC WPL file'''
+        loader = mavwp.MAVWPLoader()
+        loader.load(self.plan_filepath())
+        with tempfile.TemporaryDirectory() as directory:
+            plan_filename = os.path.join(directory, "saved.plan")
+            loader.save_as_plan(plan_filename)
+            with open(plan_filename) as f:
+                plan = json.load(f)
+
+            mission = plan["mission"]
+            self.assertEqual(plan["fileType"], "Plan")
+            self.assertEqual(mission["firmwareType"], mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA)
+            self.assertEqual(mission["plannedHomePosition"], [-35.3632, 149.1652, 584])
+            self.assertEqual(len(mission["items"]), 5)
+            self.assertEqual([item["doJumpId"] for item in mission["items"]], [1, 2, 3, 4, 5])
+            # NaN is written as null
+            self.assertEqual(mission["items"][0]["params"],
+                             [0, 0, 0, None, -35.3625, 149.1652, 30])
+
+            reloaded = mavwp.MAVWPLoader()
+            reloaded.load(plan_filename)
+            self.assert_same_items(loader, reloaded)
+
+            wpl_filename = os.path.join(directory, "saved.waypoints")
+            loader.save(wpl_filename)
+            from_wpl = mavwp.MAVWPLoader()
+            from_wpl.load(wpl_filename)
+            self.assert_same_items(from_wpl, reloaded)
+
+    def test_save_plan_mission_item_int(self):
+        '''MISSION_ITEM_INT latitudes and longitudes are saved in degrees'''
+        WP = mavutil.mavlink.MAV_CMD_NAV_WAYPOINT
+        loader = self.make_mission([(WP, -35.0, 149.0), (WP, -35.1, 149.2)])
+        with tempfile.TemporaryDirectory() as directory:
+            filename = os.path.join(directory, "saved.plan")
+            loader.save_as_plan(filename, vehicle_type=mavutil.mavlink.MAV_TYPE_QUADROTOR)
+            with open(filename) as f:
+                mission = json.load(f)["mission"]
+        self.assertEqual(mission["vehicleType"], mavutil.mavlink.MAV_TYPE_QUADROTOR)
+        self.assertEqual(mission["plannedHomePosition"], [-35.0, 149.0, 100])
+        self.assertEqual(mission["items"][0]["params"], [0, 0, 0, 0, -35.1, 149.2, 100])
 
     def test_wp_is_loiter(self):
         '''test is_loiter method'''
@@ -427,6 +560,33 @@ class RallyTest(unittest.TestCase):
         self.assertEqual(loader.count(), 1)
         self.assertEqual(loader.wp(0).z, 100)
 
+    def test_rally_load_plan(self):
+        '''test loading rally points from a QGroundControl .plan file'''
+        loader = mavwp.MissionItemProtocol_Rally()
+        loader.load(importlib_files(__spec__.parent).joinpath("mission.plan"))
+        self.assertEqual(loader.count(), 2)
+        for w in [loader.wp(0), loader.wp(1)]:
+            self.assertEqual(w.command, mavutil.mavlink.MAV_CMD_NAV_RALLY_POINT)
+            self.assertEqual(w.mission_type, mavutil.mavlink.MAV_MISSION_TYPE_RALLY)
+        self.assertEqual(loader.wp(0).frame, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT)
+        self.assertEqual((loader.wp(0).x, loader.wp(0).y, loader.wp(0).z), (-35.3620, 149.1660, 40))
+        self.assertEqual(loader.wp(1).frame, mavutil.mavlink.MAV_FRAME_GLOBAL)
+        self.assertEqual(loader.wp(1).z, 620)
+
+    def test_rally_load_plan_version_2(self):
+        '''version 2 rally points are [lat, lon, alt], relative to home'''
+        plan = {"fileType": "Plan",
+                "rallyPoints": {"points": [[-35.3620, 149.1660, 40]], "version": 2}}
+        loader = mavwp.MissionItemProtocol_Rally()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filename = os.path.join(tmpdir, "rally.plan")
+            with open(filename, "w") as f:
+                json.dump(plan, f)
+            loader.load(filename)
+        self.assertEqual(loader.count(), 1)
+        self.assertEqual(loader.wp(0).frame, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT)
+        self.assertEqual(loader.wp(0).z, 40)
+
 class FenceTest(unittest.TestCase):
     def test_fence_load(self):
         '''test loading rally points from old RALLY style file'''
@@ -450,6 +610,43 @@ class FenceTest(unittest.TestCase):
         self.assertEqual(loader.count(), 5)
         self.assertEqual(loader.wp(0).command, mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT)
         self.assertEqual(loader.wp(3).command, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION)
+
+    def test_fence_load_plan(self):
+        '''test loading the geofence from a QGroundControl .plan file'''
+        loader = mavwp.MissionItemProtocol_Fence()
+        loader.load(importlib_files(__spec__.parent).joinpath("mission.plan"))
+        self.assertEqual(loader.count(), 6)
+        for i in range(4):
+            vertex = loader.wp(i)
+            self.assertEqual(vertex.command, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION)
+            self.assertEqual(vertex.frame, mavutil.mavlink.MAV_FRAME_GLOBAL)
+            self.assertEqual(vertex.param1, 4)
+            self.assertEqual(vertex.mission_type, mavutil.mavlink.MAV_MISSION_TYPE_FENCE)
+        self.assertEqual((loader.wp(2).x, loader.wp(2).y), (-35.3650, 149.1680))
+        circle = loader.wp(4)
+        self.assertEqual(circle.command, mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION)
+        self.assertEqual((circle.param1, circle.x, circle.y), (25, -35.3628, 149.1648))
+        breach_return = loader.wp(5)
+        self.assertEqual(breach_return.command, mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT)
+        self.assertEqual(breach_return.frame, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT)
+        self.assertEqual((breach_return.x, breach_return.y, breach_return.z), (-35.3615, 149.1655, 30))
+
+    def test_fence_load_plan_home_circle(self):
+        '''a home-centred circle is centred on the vehicle's home'''
+        plan = {"fileType": "Plan",
+                "geoFence": {"circles": [{"circle": {"center": [-35.36, 149.16], "radius": 300},
+                                          "homeCentered": True, "inclusion": True, "version": 2}],
+                             "polygons": [], "version": 2}}
+        loader = mavwp.MissionItemProtocol_Fence()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filename = os.path.join(tmpdir, "fence.plan")
+            with open(filename, "w") as f:
+                json.dump(plan, f)
+            loader.load(filename)
+        self.assertEqual(loader.count(), 1)
+        circle = loader.wp(0)
+        self.assertEqual(circle.command, mavutil.mavlink.MAV_CMD_NAV_FENCE_HOME_CIRCLE_INCLUSION)
+        self.assertEqual((circle.param1, circle.x, circle.y), (300, 0, 0))
 
 if __name__ == '__main__':
     unittest.main()
