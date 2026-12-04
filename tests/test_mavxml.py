@@ -269,6 +269,13 @@ class DuplicateEnumEntryNameTest(unittest.TestCase):
         parent = enums_xml([("ENUM_A", ["SAME"])])
         self.assertTrue(check_duplicates([child, parent]))
 
+    def test_clash_with_generated_end_marker_fails(self):
+        xml = enums_xml([("ENUM_A", ["A_ONE"]), ("ENUM_B", ["ENUM_A_ENUM_END"])])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(check_duplicates([xml]))
+        self.assertIn("ENUM_A (generated end marker)", out.getvalue())
+
     def test_enum_extended_in_another_file_passes(self):
         # A dialect adding entries to an enum from an included file (as
         # ardupilotmega.xml does with MAV_CMD) is merged into one enum.
