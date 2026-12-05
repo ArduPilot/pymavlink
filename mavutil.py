@@ -2633,6 +2633,11 @@ def mode_string_v10(msg):
     '''mode string for 1.0 protocol, from heartbeat'''
     if msg.autopilot == mavlink.MAV_AUTOPILOT_PX4:
         if msg.get_type() == "HIGH_LATENCY2":
+            # In PX4, HIGH_LATENCY2.custom_mode packs main_mode in bits 0..7
+            # and sub_mode in bits 8..15 (i.e. HEARTBEAT.custom_mode >> 16).
+            mode = interpret_px4_mode(0, msg.custom_mode << 16)
+            if mode != "UNKNOWN":
+                return mode
             return "Mode(%u)" % msg.custom_mode
 
         return interpret_px4_mode(msg.base_mode, msg.custom_mode)
