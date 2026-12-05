@@ -18,7 +18,7 @@ tools/mavgen.py --lang C tests/wip_deprecated_superseded.xml -o generator/C/incl
 tools/mavgen.py --lang C++11 tests/wip_deprecated_superseded.xml -o generator/CPP11/include_v2.0 --wire-protocol=2.0
 
 pushd generator/C/test/posix
-make clean testmav1.0_ardupilotmega testmav2.0_ardupilotmega test_issues test_diagnostics test_diagnostics_be test_diagnostics_positive test_testsuite_diagnostics
+make clean testmav1.0_ardupilotmega testmav2.0_ardupilotmega test_issues test_diagnostics test_diagnostics_be test_diagnostics_positive test_testsuite_diagnostics test_string_helpers
 
 # these test tools emit the test packet as hexadecimal and human-readable,
 # other tools consume it as a cross-reference, we ignore the hex here.

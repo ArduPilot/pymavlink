@@ -210,6 +210,7 @@ static inline uint8_t mavlink_msg_target_field(uint32_t target_system)
                                                      mavlink_status_t* r_mavlink_status);
     MAVLINK_HELPER uint8_t mavlink_parse_char(uint8_t chan, uint8_t c, mavlink_message_t* r_message, mavlink_status_t* r_mavlink_status);
     MAVLINK_HELPER const mavlink_msg_entry_t *mavlink_get_msg_entry(uint32_t msgid);
+    MAVLINK_HELPER char *_mavlink_string_copy(char *dst, const void *src, uint16_t len);
     #ifdef MAVLINK_USE_CONVENIENCE_FUNCTIONS
     MAVLINK_HELPER void _mavlink_send_uart(mavlink_channel_t chan, const char *buf, uint16_t len);
     MAVLINK_HELPER void _mavlink_resend_uart(mavlink_channel_t chan, const mavlink_message_t *msg);
@@ -221,6 +222,76 @@ static inline uint8_t mavlink_msg_target_field(uint32_t target_system)
     #include "mavlink_helpers.h"
 
 #endif // MAVLINK_SEPARATE_HELPERS
+
+/*
+  String fields
+
+  char[N] and uint8_t[N] string fields are NUL-terminated only when the
+  string is shorter than the field, so they must not be passed to
+  anything expecting a C string.  For a field of a decoded message
+  struct (e.g. packet.vendor_name):
+
+  MAVLINK_STRING_LEN(field)
+      N, as a compile-time constant.  Where the compiler allows it, this
+      fails to compile if field is a pointer rather than an array.
+
+  MAVLINK_STRING(var, field)
+      Declares char var[N+1] holding a NUL-terminated copy of the field:
+          MAVLINK_STRING(vendor, packet.vendor_name);
+
+  mavlink_string_copy(dst, field)
+      Copies the field into dst, which must hold at least N+1 bytes, and
+      NUL-terminates it.  Returns dst.
+
+  C++ also has mavlink_string(field), returning an object holding a
+  NUL-terminated copy, for use within an expression:
+          lookup(mavlink_string(packet.param_id).c_str());
+*/
+#if defined(__cplusplus) && __cplusplus >= 201103L
+extern "C++" {
+// declared only, never called: MAVLINK_STRING_LEN takes sizeof() of the
+// result, which does not evaluate the field expression, so the length is a
+// constant even when the field is reached through a pointer or reference
+template <size_t N> char (&_mav_string_len(const char (&)[N]))[N];
+template <size_t N> char (&_mav_string_len(const uint8_t (&)[N]))[N];
+
+template <size_t N>
+struct mavlink_string_t {
+	char str[N+1];
+	const char *c_str() const { return str; }
+};
+
+template <size_t N>
+mavlink_string_t<N> mavlink_string(const char (&field)[N])
+{
+	mavlink_string_t<N> ret;
+	_mavlink_string_copy(ret.str, field, N);
+	return ret;
+}
+
+template <size_t N>
+mavlink_string_t<N> mavlink_string(const uint8_t (&field)[N])
+{
+	mavlink_string_t<N> ret;
+	_mavlink_string_copy(ret.str, field, N);
+	return ret;
+}
+} // extern "C++"
+#define MAVLINK_STRING_LEN(field) sizeof(_mav_string_len(field))
+#elif !defined(__cplusplus) && (defined(__GNUC__) || defined(__clang__))
+#define MAVLINK_STRING_LEN(field) (sizeof(field) + 0 * sizeof(struct { \
+	int _mav_string_field_must_be_an_array : \
+		__builtin_types_compatible_p(__typeof__(field), __typeof__(&(field)[0])) ? -1 : 1; }))
+#else
+#define MAVLINK_STRING_LEN(field) sizeof(field)
+#endif
+
+#define mavlink_string_copy(dst, field) \
+	_mavlink_string_copy((dst), (field), MAVLINK_STRING_LEN(field))
+
+#define MAVLINK_STRING(var, field) \
+	char var[MAVLINK_STRING_LEN(field) + 1]; \
+	mavlink_string_copy(var, field)
 
 
 /**
