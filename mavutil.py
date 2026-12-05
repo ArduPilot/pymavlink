@@ -2493,8 +2493,16 @@ PX4_CUSTOM_MAIN_MODE_ACRO              = 5
 PX4_CUSTOM_MAIN_MODE_OFFBOARD          = 6
 PX4_CUSTOM_MAIN_MODE_STABILIZED        = 7
 PX4_CUSTOM_MAIN_MODE_RATTITUDE         = 8
+PX4_CUSTOM_MAIN_MODE_TERMINATION       = 10
+PX4_CUSTOM_MAIN_MODE_ALTITUDE_CRUISE   = 11
+PX4_CUSTOM_MAIN_MODE_MANUAL_PARKING    = 12
 
 PX4_CUSTOM_SUB_MODE_OFFBOARD           = 0
+
+PX4_CUSTOM_SUB_MODE_POSCTL_POSCTL      = 0
+PX4_CUSTOM_SUB_MODE_POSCTL_ORBIT       = 1
+PX4_CUSTOM_SUB_MODE_POSCTL_SLOW        = 2
+
 PX4_CUSTOM_SUB_MODE_AUTO_READY         = 1
 PX4_CUSTOM_SUB_MODE_AUTO_TAKEOFF       = 2
 PX4_CUSTOM_SUB_MODE_AUTO_LOITER        = 3
@@ -2503,25 +2511,97 @@ PX4_CUSTOM_SUB_MODE_AUTO_RTL           = 5
 PX4_CUSTOM_SUB_MODE_AUTO_LAND          = 6
 PX4_CUSTOM_SUB_MODE_AUTO_RTGS          = 7
 PX4_CUSTOM_SUB_MODE_AUTO_FOLLOW_TARGET = 8
+PX4_CUSTOM_SUB_MODE_AUTO_PRECLAND      = 9
+PX4_CUSTOM_SUB_MODE_AUTO_VTOL_TAKEOFF  = 10
+PX4_CUSTOM_SUB_MODE_EXTERNAL1          = 11
+PX4_CUSTOM_SUB_MODE_EXTERNAL2          = 12
+PX4_CUSTOM_SUB_MODE_EXTERNAL3          = 13
+PX4_CUSTOM_SUB_MODE_EXTERNAL4          = 14
+PX4_CUSTOM_SUB_MODE_EXTERNAL5          = 15
+PX4_CUSTOM_SUB_MODE_EXTERNAL6          = 16
+PX4_CUSTOM_SUB_MODE_EXTERNAL7          = 17
+PX4_CUSTOM_SUB_MODE_EXTERNAL8          = 18
+PX4_CUSTOM_SUB_MODE_GUIDED_COURSE      = 19
+PX4_CUSTOM_SUB_MODE_AUTO_DESCEND       = 20
 
 auto_mode_flags  = mavlink.MAV_MODE_FLAG_AUTO_ENABLED \
                  | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED \
                  | mavlink.MAV_MODE_FLAG_GUIDED_ENABLED
 
-px4_map = { "MANUAL":        (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_MANUAL,      0                                       ),
-            "STABILIZED":    (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_STABILIZED,  0                                       ),
-            "ACRO":          (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED |                                           mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_ACRO,        0                                       ),
-            "RATTITUDE":     (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED |                                           mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_RATTITUDE,   0                                       ),
-            "ALTCTL":        (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_ALTCTL,      0                                       ),
-            "POSCTL":        (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_POSCTL,      0                                       ),
-            "LOITER":        (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,        PX4_CUSTOM_SUB_MODE_AUTO_LOITER         ),
-            "MISSION":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,        PX4_CUSTOM_SUB_MODE_AUTO_MISSION        ),
-            "RTL":           (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,        PX4_CUSTOM_SUB_MODE_AUTO_RTL            ),
-            "LAND":          (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,        PX4_CUSTOM_SUB_MODE_AUTO_LAND           ),
-            "RTGS":          (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,        PX4_CUSTOM_SUB_MODE_AUTO_RTGS           ),
-            "FOLLOWME":      (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,        PX4_CUSTOM_SUB_MODE_AUTO_FOLLOW_TARGET  ),
-            "OFFBOARD":      (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_OFFBOARD,    0                                       ),
-            "TAKEOFF":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,        PX4_CUSTOM_SUB_MODE_AUTO_TAKEOFF        )}
+px4_map = { "MANUAL":          (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_MANUAL,          0                                       ),
+            "STABILIZED":      (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_STABILIZED,      0                                       ),
+            "ACRO":            (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED |                                           mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_ACRO,            0                                       ),
+            "RATTITUDE":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED |                                           mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_RATTITUDE,       0                                       ),
+            "ALTCTL":          (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_ALTCTL,          0                                       ),
+            "POSCTL":          (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_POSCTL,          PX4_CUSTOM_SUB_MODE_POSCTL_POSCTL       ),
+            "ORBIT":           (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_POSCTL,          PX4_CUSTOM_SUB_MODE_POSCTL_ORBIT        ),
+            "POSITION_SLOW":   (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_POSCTL,          PX4_CUSTOM_SUB_MODE_POSCTL_SLOW         ),
+            "READY":           (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_READY          ),
+            "LOITER":          (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_LOITER         ),
+            "MISSION":         (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_MISSION        ),
+            "RTL":             (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_RTL            ),
+            "LAND":            (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_LAND           ),
+            "RTGS":            (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_RTGS           ),
+            "FOLLOWME":        (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_FOLLOW_TARGET  ),
+            "PRECLAND":        (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_PRECLAND       ),
+            "VTOL_TAKEOFF":    (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_VTOL_TAKEOFF   ),
+            "EXTERNAL1":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_EXTERNAL1           ),
+            "EXTERNAL2":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_EXTERNAL2           ),
+            "EXTERNAL3":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_EXTERNAL3           ),
+            "EXTERNAL4":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_EXTERNAL4           ),
+            "EXTERNAL5":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_EXTERNAL5           ),
+            "EXTERNAL6":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_EXTERNAL6           ),
+            "EXTERNAL7":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_EXTERNAL7           ),
+            "EXTERNAL8":       (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_EXTERNAL8           ),
+            "GUIDED_COURSE":   (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_GUIDED_COURSE       ),
+            "DESCEND":         (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_DESCEND        ),
+            "OFFBOARD":        (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_OFFBOARD,        0                                       ),
+            "TAKEOFF":         (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | auto_mode_flags,                                                                        PX4_CUSTOM_MAIN_MODE_AUTO,            PX4_CUSTOM_SUB_MODE_AUTO_TAKEOFF        ),
+            "TERMINATION":     (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,                                                                                          PX4_CUSTOM_MAIN_MODE_TERMINATION,     0                                       ),
+            "ALTITUDE_CRUISE": (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_ALTITUDE_CRUISE, 0                                       ),
+            "MANUAL_PARKING":  (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_MANUAL_PARKING,  0                                       )}
+
+
+_px4_main_mode_map = {
+    PX4_CUSTOM_MAIN_MODE_MANUAL:          "MANUAL",
+    PX4_CUSTOM_MAIN_MODE_ALTCTL:          "ALTCTL",
+    PX4_CUSTOM_MAIN_MODE_ACRO:            "ACRO",
+    PX4_CUSTOM_MAIN_MODE_OFFBOARD:        "OFFBOARD",
+    PX4_CUSTOM_MAIN_MODE_STABILIZED:      "STABILIZED",
+    PX4_CUSTOM_MAIN_MODE_RATTITUDE:       "RATTITUDE",
+    PX4_CUSTOM_MAIN_MODE_TERMINATION:     "TERMINATION",
+    PX4_CUSTOM_MAIN_MODE_ALTITUDE_CRUISE: "ALTITUDE_CRUISE",
+    PX4_CUSTOM_MAIN_MODE_MANUAL_PARKING:  "MANUAL_PARKING",
+}
+
+_px4_posctl_sub_mode_map = {
+    PX4_CUSTOM_SUB_MODE_POSCTL_POSCTL: "POSCTL",
+    PX4_CUSTOM_SUB_MODE_POSCTL_ORBIT:  "ORBIT",
+    PX4_CUSTOM_SUB_MODE_POSCTL_SLOW:   "POSITION_SLOW",
+}
+
+_px4_auto_sub_mode_map = {
+    PX4_CUSTOM_SUB_MODE_AUTO_READY:         "READY",
+    PX4_CUSTOM_SUB_MODE_AUTO_TAKEOFF:       "TAKEOFF",
+    PX4_CUSTOM_SUB_MODE_AUTO_LOITER:        "LOITER",
+    PX4_CUSTOM_SUB_MODE_AUTO_MISSION:       "MISSION",
+    PX4_CUSTOM_SUB_MODE_AUTO_RTL:           "RTL",
+    PX4_CUSTOM_SUB_MODE_AUTO_LAND:          "LAND",
+    PX4_CUSTOM_SUB_MODE_AUTO_RTGS:          "RTGS",
+    PX4_CUSTOM_SUB_MODE_AUTO_FOLLOW_TARGET: "FOLLOWME",
+    PX4_CUSTOM_SUB_MODE_AUTO_PRECLAND:      "PRECLAND",
+    PX4_CUSTOM_SUB_MODE_AUTO_VTOL_TAKEOFF:  "VTOL_TAKEOFF",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL1:          "EXTERNAL1",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL2:          "EXTERNAL2",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL3:          "EXTERNAL3",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL4:          "EXTERNAL4",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL5:          "EXTERNAL5",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL6:          "EXTERNAL6",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL7:          "EXTERNAL7",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL8:          "EXTERNAL8",
+    PX4_CUSTOM_SUB_MODE_GUIDED_COURSE:      "GUIDED_COURSE",
+    PX4_CUSTOM_SUB_MODE_AUTO_DESCEND:       "DESCEND",
+}
 
 
 def interpret_px4_mode(base_mode, custom_mode):
@@ -2531,36 +2611,11 @@ def interpret_px4_mode(base_mode, custom_mode):
     custom_main_mode = (custom_mode & 0xFF0000)   >> 16
     custom_sub_mode  = (custom_mode & 0xFF000000) >> 24
 
-    if custom_main_mode == PX4_CUSTOM_MAIN_MODE_MANUAL:     
-        return "MANUAL"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_ACRO:       
-        return "ACRO"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_RATTITUDE:  
-        return "RATTITUDE"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_STABILIZED: 
-        return "STABILIZED"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_ALTCTL:     
-        return "ALTCTL"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_POSCTL:     
-        return "POSCTL"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_OFFBOARD:   
-        return "OFFBOARD"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_AUTO:
-        if custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_MISSION:       
-            return "MISSION"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_TAKEOFF:       
-            return "TAKEOFF"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_LOITER:        
-            return "LOITER"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_FOLLOW_TARGET: 
-            return "FOLLOWME"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_RTL:           
-            return "RTL"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_LAND:          
-            return "LAND"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_RTGS:          
-            return "RTGS"
-    return "UNKNOWN"
+    if custom_main_mode == PX4_CUSTOM_MAIN_MODE_POSCTL:
+        return _px4_posctl_sub_mode_map.get(custom_sub_mode, "UNKNOWN")
+    if custom_main_mode == PX4_CUSTOM_MAIN_MODE_AUTO:
+        return _px4_auto_sub_mode_map.get(custom_sub_mode, "UNKNOWN")
+    return _px4_main_mode_map.get(custom_main_mode, "UNKNOWN")
 
 def mode_mapping_byname(mav_type):
     '''return dictionary mapping mode names to numbers, or None if unknown'''
@@ -2579,6 +2634,11 @@ def mode_string_v10(msg):
     '''mode string for 1.0 protocol, from heartbeat'''
     if msg.autopilot == mavlink.MAV_AUTOPILOT_PX4:
         if msg.get_type() == "HIGH_LATENCY2":
+            # In PX4, HIGH_LATENCY2.custom_mode packs main_mode in bits 0..7
+            # and sub_mode in bits 8..15 (i.e. HEARTBEAT.custom_mode >> 16).
+            mode = interpret_px4_mode(0, msg.custom_mode << 16)
+            if mode != "UNKNOWN":
+                return mode
             return "Mode(%u)" % msg.custom_mode
 
         return interpret_px4_mode(msg.base_mode, msg.custom_mode)
