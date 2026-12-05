@@ -2561,6 +2561,48 @@ px4_map = { "MANUAL":          (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavl
             "MANUAL_PARKING":  (mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED | mavlink.MAV_MODE_FLAG_STABILIZE_ENABLED | mavlink.MAV_MODE_FLAG_MANUAL_INPUT_ENABLED,   PX4_CUSTOM_MAIN_MODE_MANUAL_PARKING,  0                                       )}
 
 
+_px4_main_mode_map = {
+    PX4_CUSTOM_MAIN_MODE_MANUAL:          "MANUAL",
+    PX4_CUSTOM_MAIN_MODE_ALTCTL:          "ALTCTL",
+    PX4_CUSTOM_MAIN_MODE_ACRO:            "ACRO",
+    PX4_CUSTOM_MAIN_MODE_OFFBOARD:        "OFFBOARD",
+    PX4_CUSTOM_MAIN_MODE_STABILIZED:      "STABILIZED",
+    PX4_CUSTOM_MAIN_MODE_RATTITUDE:       "RATTITUDE",
+    PX4_CUSTOM_MAIN_MODE_TERMINATION:     "TERMINATION",
+    PX4_CUSTOM_MAIN_MODE_ALTITUDE_CRUISE: "ALTITUDE_CRUISE",
+    PX4_CUSTOM_MAIN_MODE_MANUAL_PARKING:  "MANUAL_PARKING",
+}
+
+_px4_posctl_sub_mode_map = {
+    PX4_CUSTOM_SUB_MODE_POSCTL_POSCTL: "POSCTL",
+    PX4_CUSTOM_SUB_MODE_POSCTL_ORBIT:  "ORBIT",
+    PX4_CUSTOM_SUB_MODE_POSCTL_SLOW:   "POSITION_SLOW",
+}
+
+_px4_auto_sub_mode_map = {
+    PX4_CUSTOM_SUB_MODE_AUTO_READY:         "READY",
+    PX4_CUSTOM_SUB_MODE_AUTO_TAKEOFF:       "TAKEOFF",
+    PX4_CUSTOM_SUB_MODE_AUTO_LOITER:        "LOITER",
+    PX4_CUSTOM_SUB_MODE_AUTO_MISSION:       "MISSION",
+    PX4_CUSTOM_SUB_MODE_AUTO_RTL:           "RTL",
+    PX4_CUSTOM_SUB_MODE_AUTO_LAND:          "LAND",
+    PX4_CUSTOM_SUB_MODE_AUTO_RTGS:          "RTGS",
+    PX4_CUSTOM_SUB_MODE_AUTO_FOLLOW_TARGET: "FOLLOWME",
+    PX4_CUSTOM_SUB_MODE_AUTO_PRECLAND:      "PRECLAND",
+    PX4_CUSTOM_SUB_MODE_AUTO_VTOL_TAKEOFF:  "VTOL_TAKEOFF",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL1:          "EXTERNAL1",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL2:          "EXTERNAL2",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL3:          "EXTERNAL3",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL4:          "EXTERNAL4",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL5:          "EXTERNAL5",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL6:          "EXTERNAL6",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL7:          "EXTERNAL7",
+    PX4_CUSTOM_SUB_MODE_EXTERNAL8:          "EXTERNAL8",
+    PX4_CUSTOM_SUB_MODE_GUIDED_COURSE:      "GUIDED_COURSE",
+    PX4_CUSTOM_SUB_MODE_AUTO_DESCEND:       "DESCEND",
+}
+
+
 def interpret_px4_mode(base_mode, custom_mode):
     # Dispatch on custom_main_mode (authoritative per PX4's px4_custom_mode.h);
     # base_mode is no longer reliable for mode identity on PX4 v1.12+ (#793).
@@ -2568,36 +2610,11 @@ def interpret_px4_mode(base_mode, custom_mode):
     custom_main_mode = (custom_mode & 0xFF0000)   >> 16
     custom_sub_mode  = (custom_mode & 0xFF000000) >> 24
 
-    if custom_main_mode == PX4_CUSTOM_MAIN_MODE_MANUAL:     
-        return "MANUAL"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_ACRO:       
-        return "ACRO"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_RATTITUDE:  
-        return "RATTITUDE"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_STABILIZED: 
-        return "STABILIZED"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_ALTCTL:     
-        return "ALTCTL"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_POSCTL:     
-        return "POSCTL"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_OFFBOARD:   
-        return "OFFBOARD"
-    elif custom_main_mode == PX4_CUSTOM_MAIN_MODE_AUTO:
-        if custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_MISSION:       
-            return "MISSION"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_TAKEOFF:       
-            return "TAKEOFF"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_LOITER:        
-            return "LOITER"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_FOLLOW_TARGET: 
-            return "FOLLOWME"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_RTL:           
-            return "RTL"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_LAND:          
-            return "LAND"
-        elif custom_sub_mode == PX4_CUSTOM_SUB_MODE_AUTO_RTGS:          
-            return "RTGS"
-    return "UNKNOWN"
+    if custom_main_mode == PX4_CUSTOM_MAIN_MODE_POSCTL:
+        return _px4_posctl_sub_mode_map.get(custom_sub_mode, "UNKNOWN")
+    if custom_main_mode == PX4_CUSTOM_MAIN_MODE_AUTO:
+        return _px4_auto_sub_mode_map.get(custom_sub_mode, "UNKNOWN")
+    return _px4_main_mode_map.get(custom_main_mode, "UNKNOWN")
 
 def mode_mapping_byname(mav_type):
     '''return dictionary mapping mode names to numbers, or None if unknown'''
