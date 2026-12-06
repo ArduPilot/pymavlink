@@ -44,6 +44,21 @@ LOCATION_XML = '''<?xml version="1.0"?>
 </mavlink>
 '''
 
+PAYLOAD_XML = '''<?xml version="1.0"?>
+<mavlink>
+  <version>3</version>
+  <dialect>0</dialect>
+  <enums></enums>
+  <messages>
+    <message id="200" name="PAYLOAD_TEST">
+      <description>payload of a chosen length</description>
+      <field type="uint8_t[%d]" name="data">data</field>
+    </message>
+  </messages>
+</mavlink>
+'''
+
+
 class MAVXMLTest(unittest.TestCase):
     """
     Class to test MAVXML
@@ -63,10 +78,27 @@ class MAVXMLTest(unittest.TestCase):
             _ = MAVXML(test_filepath)
 
 
+    def test_payload_length(self):
+        """Test that a message payload may be at most 255 bytes"""
+        with tempfile.TemporaryDirectory() as directory:
+            xml = MAVXML(self.write_payload_xml(directory, 255))
+        self.assertEqual(xml.message[0].wire_length, 255)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_payload_xml(directory, 256)
+            with self.assertRaises(MAVParseError):
+                _ = MAVXML(path)
+
     def write_location_xml(self, directory, is_destination="false"):
         path = os.path.join(directory, "location.xml")
         with open(path, "w", encoding="utf-8") as f:
             f.write(LOCATION_XML % is_destination)
+        return path
+
+    def write_payload_xml(self, directory, length):
+        path = os.path.join(directory, "payload.xml")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(PAYLOAD_XML % length)
         return path
 
     def test_location_attributes(self):
