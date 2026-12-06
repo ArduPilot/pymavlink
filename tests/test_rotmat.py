@@ -228,6 +228,25 @@ class MatrixTest(unittest.TestCase):
             (r, p, y) = m.to_euler()
             assert diff.length() < 0.001
 
+    def test_two_vectors_opposite(self):
+        '''test from_two_vectors() with vectors in opposite directions'''
+        for v1 in [Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(0, 0, 1),
+                   Vector3(0, 0, -2), Vector3(1, 0.2, -3),
+                   Vector3(-406.1404132257651, -471.65252347799367, 335.7651039198697)]:
+            for k in [-1, -0.37, -4.384393972260028]:
+                v2 = v1 * k
+                m = Matrix3()
+                m.from_two_vectors(v1, v2)
+                v3 = m * v1
+                assert (v3.normalized() - v2.normalized()).length() < 1e-6
+                # the result is still a rotation
+                assert (m * m.transposed()).close(Matrix3())
+                assert abs(m.determinant() - 1) < 1e-9
+        # a horizontal vector is still turned around by a yaw of 180 degrees
+        m = Matrix3()
+        m.from_two_vectors(Vector3(1, 1, 0), Vector3(-1, -1, 0))
+        assert m.close(Matrix3(Vector3(-1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, 1)))
+
 
 class LinePlaneTest(unittest.TestCase):
 
