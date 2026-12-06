@@ -16,6 +16,8 @@ import tempfile
 from pymavlink.generator import mavgen
 from pymavlink.generator.mavparse import MAVXML
 from pymavlink.generator.mavparse import MAVParseError
+from pymavlink.generator.mavparse import PROTOCOL_1_0
+from pymavlink.generator.mavparse import PROTOCOL_2_0
 from pymavlink.generator.mavparse import merge_enums
 
 LOCATION_XML = '''<?xml version="1.0"?>
@@ -58,6 +60,21 @@ PAYLOAD_XML = '''<?xml version="1.0"?>
 </mavlink>
 '''
 
+PAYLOAD_MULTI_XML = '''<?xml version="1.0"?>
+<mavlink>
+  <version>3</version>
+  <dialect>0</dialect>
+  <enums></enums>
+  <messages>
+    <message id="201" name="PAYLOAD_MULTI_TEST">
+      <description>payload of a chosen length split over two fields</description>
+      <field type="uint8_t[%d]" name="first">first</field>
+%s      <field type="uint8_t[%d]" name="second">second</field>
+    </message>
+  </messages>
+</mavlink>
+'''
+
 
 class MAVXMLTest(unittest.TestCase):
     """
@@ -89,6 +106,24 @@ class MAVXMLTest(unittest.TestCase):
             with self.assertRaises(MAVParseError):
                 _ = MAVXML(path)
 
+    def test_payload_length_multiple_fields(self):
+        """Test the payload limit on a payload spread over several fields"""
+        # 200 + 55 = 255 bytes over two fields is accepted
+        with tempfile.TemporaryDirectory() as directory:
+            xml = MAVXML(self.write_multi_field_payload_xml(directory, 200, 55))
+        self.assertEqual(xml.message[0].wire_length, 255)
+
+        # 200 + 56 = 256 bytes. Neither field is too long on its own, so the
+        # message passes the per-field checks and only the payload length check
+        # can reject it. Covered with the second field as a base field and as an
+        # extension.
+        for extension in (False, True):
+            protocol = PROTOCOL_2_0 if extension else PROTOCOL_1_0
+            with tempfile.TemporaryDirectory() as directory:
+                path = self.write_multi_field_payload_xml(directory, 200, 56, extension)
+                with self.assertRaises(MAVParseError):
+                    _ = MAVXML(path, protocol)
+
     def write_location_xml(self, directory, is_destination="false"):
         path = os.path.join(directory, "location.xml")
         with open(path, "w", encoding="utf-8") as f:
@@ -99,6 +134,13 @@ class MAVXMLTest(unittest.TestCase):
         path = os.path.join(directory, "payload.xml")
         with open(path, "w", encoding="utf-8") as f:
             f.write(PAYLOAD_XML % length)
+        return path
+
+    def write_multi_field_payload_xml(self, directory, first, second, extension=False):
+        path = os.path.join(directory, "payload-multi.xml")
+        extensions = "      <extensions/>\n" if extension else ""
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(PAYLOAD_MULTI_XML % (first, extensions, second))
         return path
 
     def test_location_attributes(self):
