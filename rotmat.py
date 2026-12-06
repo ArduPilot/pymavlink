@@ -429,9 +429,19 @@ class Matrix3(object):
            will produce a vector pointing in the same direction as vec2'''
         angle = vec1.angle(vec2)
         cross = vec1 % vec2
-        if cross.length() == 0:
+        # rounding can leave a tiny cross product for colinear vectors
+        if cross.length() <= 1e-12 * vec1.length() * vec2.length():
             # the two vectors are colinear
-            return self.from_euler(0,0,angle)
+            if angle < pi/2:
+                return self.identity()
+            # opposite directions: rotate by pi about any axis perpendicular
+            # to vec1, preferring the z axis so a horizontal vec1 gets a yaw
+            axis = Vector3(0, 0, 1)
+            if abs(vec1.z) > 0.9 * vec1.length():
+                axis = Vector3(1, 0, 0)
+            axis = axis - vec1 * ((axis * vec1) / (vec1 * vec1))
+            axis.normalize()
+            return self.from_axis_angle(axis, pi)
         cross.normalize()
         return self.from_axis_angle(cross, angle)
 
