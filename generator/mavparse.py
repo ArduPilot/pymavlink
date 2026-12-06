@@ -540,6 +540,12 @@ class MAVXML(object):
             if m.num_fields > 64:
                 raise MAVParseError("num_fields=%u : Maximum number of field names allowed is %u" % (
                     m.num_fields, 64))
+            if m.wire_length > 255:
+                # the length byte on the wire is a uint8, so a longer payload can
+                # never be sent or received; the generated code would silently
+                # truncate the length and copy more bytes than the payload buffer holds
+                raise MAVParseError("%s: payload length %u exceeds the MAVLink maximum of %u bytes" % (
+                    m.name, m.wire_length, 255))
             m.crc_extra = message_checksum(m)
 
             key = m.id
