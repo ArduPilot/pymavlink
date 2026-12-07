@@ -19,6 +19,9 @@ try:
 except ImportError:
     HAVE_PROTOBUF = False
 
+# a MISSION_ITEM_INT x or y of INT32_MAX means "not set"
+INT32_MAX = 2**31 - 1
+
 
 class MAVWPError(Exception):
     '''MAVLink WP error class'''
@@ -250,7 +253,7 @@ class MissionItemProtocol(object):
             raise MAVWPError("not a QGroundControl plan file")
         try:
             items = self._read_plan_items(plan)
-        except (KeyError, TypeError, ValueError) as e:
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
             raise MAVWPError("invalid plan file: %s %s" % (type(e).__name__, e))
         for w in items:
             self.add(w)
@@ -521,10 +524,22 @@ class MAVWPLoader(MissionItemProtocol):
         x = w.x
         y = w.y
         if w.get_type() == 'MISSION_ITEM_INT':
-            frame = mavutil.mavlink.enums['MAV_FRAME'].get(w.frame)
-            if frame is not None and frame.name.startswith('MAV_FRAME_GLOBAL'):
-                x *= 1.0e-7
-                y *= 1.0e-7
+            # INT32_MAX in x or y means "not set", like NaN in MISSION_ITEM
+            if x == INT32_MAX:
+                x = float('nan')
+            if y == INT32_MAX:
+                y = float('nan')
+            # only a position is scaled: latitude/longitude by 1e7, local
+            # x/y in metres by 1e4.  Other commands carry plain values
+            if self.is_location_command(w.command):
+                frame = mavutil.mavlink.enums['MAV_FRAME'].get(w.frame)
+                name = frame.name if frame is not None else ''
+                if name.startswith('MAV_FRAME_GLOBAL'):
+                    x /= 1.0e7
+                    y /= 1.0e7
+                elif name.startswith(('MAV_FRAME_LOCAL', 'MAV_FRAME_BODY')):
+                    x /= 1.0e4
+                    y /= 1.0e4
         params = [w.param1, w.param2, w.param3, w.param4, x, y, w.z]
         return [None if math.isnan(p) else p for p in params]
 

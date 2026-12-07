@@ -330,6 +330,47 @@ class MAVWPTest(unittest.TestCase):
         self.assertEqual(mission["plannedHomePosition"], [-35.0, 149.0, 100])
         self.assertEqual(mission["items"][0]["params"], [0, 0, 0, 0, -35.1, 149.2, 100])
 
+    def test_save_plan_mission_item_int_scaling(self):
+        '''only MISSION_ITEM_INT positions are scaled when saved as a plan:
+        lat/lon by 1e-7, local x/y by 1e-4; other commands keep their
+        values, and INT32_MAX ("not set") becomes null'''
+        WP = mavutil.mavlink.MAV_CMD_NAV_WAYPOINT
+        loader = self.make_mission([(WP, -35.0, 149.0)])
+        def add(frame, command, x, y):
+            loader.add(mavutil.mavlink.MAVLink_mission_item_int_message(
+                1, 1, loader.count(), frame, command,
+                0, 1, 0, 0, 0, 0, x, y, 10))
+        add(mavutil.mavlink.MAV_FRAME_GLOBAL,
+            mavutil.mavlink.MAV_CMD_DO_DIGICAM_CONTROL, 1, 0)
+        add(mavutil.mavlink.MAV_FRAME_LOCAL_NED, WP, 12345, -20000)
+        add(mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, WP,
+            mavwp.INT32_MAX, mavwp.INT32_MAX)
+        add(mavutil.mavlink.MAV_FRAME_MISSION, WP, 7, 8)
+        with tempfile.TemporaryDirectory() as directory:
+            filename = os.path.join(directory, "saved.plan")
+            loader.save_as_plan(filename)
+            with open(filename) as f:
+                items = json.load(f)["mission"]["items"]
+        self.assertEqual([item["params"][4:6] for item in items],
+                         [[1, 0], [1.2345, -2.0], [None, None], [7, 8]])
+
+    def test_load_plan_wrong_section_type(self):
+        '''a plan whose mission, geoFence or rallyPoints is not an object
+        is reported as an invalid plan file'''
+        loaders = {"mission": mavwp.MAVWPLoader,
+                   "geoFence": mavwp.MissionItemProtocol_Fence,
+                   "rallyPoints": mavwp.MissionItemProtocol_Rally}
+        with tempfile.TemporaryDirectory() as directory:
+            for section, loader_class in loaders.items():
+                with open(self.plan_filepath()) as f:
+                    plan = json.load(f)
+                plan[section] = []
+                filename = os.path.join(directory, "test.plan")
+                with open(filename, "w") as f:
+                    json.dump(plan, f)
+                with self.assertRaisesRegex(mavwp.MAVWPError, "invalid plan file"):
+                    loader_class().load(filename)
+
     def test_wp_is_loiter(self):
         '''test is_loiter method'''
         loader = mavwp.MAVWPLoader()
