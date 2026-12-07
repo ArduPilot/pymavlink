@@ -463,6 +463,10 @@ class MAVXML(object):
         self.message_names = {}
         self.largest_payload = 0
 
+        # every message the XML defines, including those the wire
+        # protocol can't carry
+        self.defined_message_ids = set(m.id for m in self.message)
+
         if not self.command_24bit:
             # remove messages with IDs > 255
             m2 = []
