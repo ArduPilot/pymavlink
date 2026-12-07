@@ -174,6 +174,7 @@ def mavgen(opts, args):
                         x.message_target_system_ofs.update(ix.message_target_system_ofs)
                         x.message_target_component_ofs.update(ix.message_target_component_ofs)
                         x.message_names.update(ix.message_names)
+                        x.defined_message_ids.update(ix.defined_message_ids)
                         x.largest_payload = max(x.largest_payload, ix.largest_payload)
                         break
 
@@ -234,10 +235,22 @@ def mavgen(opts, args):
         print("Parsing %s" % fname)
         xml.append(mavparse.MAVXML(fname, opts.wire_protocol))
 
+    # the dialects asked for, before their includes are added
+    dialects = list(xml)
+
     # expand includes
     if not expand_includes():
         return False
     update_includes()
+
+    # a dialect is a set of messages: refuse one which defines none,
+    # not even through its includes, rather than generate empty message
+    # tables. One whose messages MAVLink 1 can't carry is still a dialect.
+    for x in dialects:
+        if len(x.defined_message_ids) == 0:
+            print("ERROR: %s defines no messages, not even through its includes, so it is not a dialect" %
+                  x.filename, file=sys.stderr)
+            return False
 
     print("Found %u MAVLink message types in %u XML files" % (
         mavparse.total_msgs(xml), len(xml)))
