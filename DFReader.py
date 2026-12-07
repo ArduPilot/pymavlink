@@ -1641,11 +1641,24 @@ def DFReader_is_text_log(filename):
     return ret
 
 
+# returned by DFReader_text._parse_one for a line that was malformed and
+# skipped; _parse_next loops on it instead of recursing
+_SKIP_LINE = object()
+
+
 class DFReader_text(DFReader):
     '''parse a text dataflash file'''
+
+    # how many malformed lines to report before falling silent
+    MAX_REPORTED_SKIPS = 20
+
     def __init__(self, filename, zero_time_base=False, progress_callback=None):
         DFReader.__init__(self)
         self.name_to_id = {}
+        # offsets of the malformed lines already reported, so that parsing the
+        # log more than once does not repeat the same message
+        self._reported_skips = set()
+        self._skip_report_truncated = False
         # read the whole file into memory for simplicity
         self.filehandle = open(filename, 'r')
         self.filehandle.seek(0, 2)
@@ -1761,16 +1774,51 @@ class DFReader_text(DFReader):
     def _parse_next(self):
         '''read one message, returning it as an object'''
 
+        # loop rather than recurse: a log with a long damaged stretch would
+        # otherwise exhaust the interpreter stack (RecursionError)
         while True:
+            m = self._parse_one()
+            if m is not _SKIP_LINE:
+                return m
+
+    def _report_skipped_line(self, offset, ex):
+        '''report a skipped malformed line, as DFReader_binary reports
+           skipped bytes; each offset is reported once because the log is
+           parsed several times (init_clock, then the caller's own read), and
+           only the first few are reported so that a badly damaged log does not
+           bury the output it still produced'''
+        if offset in self._reported_skips:
+            return
+        if len(self._reported_skips) >= self.MAX_REPORTED_SKIPS:
+            if not self._skip_report_truncated:
+                self._skip_report_truncated = True
+                print("Further malformed lines in log will not be reported",
+                      file=sys.stderr)
+            return
+        self._reported_skips.add(offset)
+        print("Skipped malformed line in log at offset %u: %s" % (offset, ex),
+              file=sys.stderr)
+
+    def _parse_one(self):
+        '''parse the line at self.offset; return the message, None at end
+           of log, or _SKIP_LINE if the line was malformed and was skipped'''
+
+        while True:
+            line_start = self.offset
             endline = self.data_map.find(b'\n',self.offset)
             if endline == -1:
                 endline = self.data_len
                 if endline < self.offset:
                     break
             s = self.data_map[self.offset:endline].rstrip()
-            s = s.decode('utf-8')
-            elements = s.split(self.delimiter)
             self.offset = endline+1
+            try:
+                s = s.decode('utf-8')
+            except UnicodeDecodeError as ex:
+                # a log with corrupt bytes in it is still a log; skip the line
+                self._report_skipped_line(line_start, ex)
+                return _SKIP_LINE
+            elements = s.split(self.delimiter)
             if len(elements) >= 2:
                 # this_line is good
                 break
@@ -1788,13 +1836,13 @@ class DFReader_text(DFReader):
         msg_type = elements[0]
 
         if msg_type not in self.formats:
-            return self._parse_next()
+            return _SKIP_LINE
 
         fmt = self.formats[msg_type]
 
         if len(elements) < len(fmt.format)+1:
             # not enough columns
-            return self._parse_next()
+            return _SKIP_LINE
 
         elements = elements[1:]
 
@@ -1820,15 +1868,18 @@ class DFReader_text(DFReader):
                 self.formats[fname] = new_fmt
                 self.id_to_name[ftype] = fname
                 self.name_to_id[fname] = ftype
-            except Exception:
+            except Exception as ex:
                 # malformed FMT line in an untrusted log: skip rather than crash,
                 # mirroring DFReader_binary._parse_next's defensive handling.
-                return self._parse_next()
+                # The type stays undefined, so its rows are skipped as well;
+                # this message is what tells the user why they are missing.
+                self._report_skipped_line(line_start, ex)
+                return _SKIP_LINE
 
         try:
             m = DFMessage(fmt, elements, False, self)
         except ValueError:
-            return self._parse_next()
+            return _SKIP_LINE
 
         # Field access (DFMessage.__getattr__), chr() and null_term() can all raise on a
         # malformed row; metadata handling must not crash the whole read.
@@ -1837,8 +1888,22 @@ class DFReader_text(DFReader):
                 fmtid = getattr(m, 'FmtType', None)
                 if fmtid is not None and fmtid in self.id_to_name:
                     fmtu = self.formats[self.id_to_name[fmtid]]
-                    fmtu.set_unit_ids(getattr(m, 'UnitIds', None), self.unit_lookup)
-                    fmtu.set_mult_ids(getattr(m, 'MultIds', None), self.mult_lookup)
+                    # apply the FMTU atomically: a row that fails part way
+                    # through must not leave the format carrying the new units
+                    # with the old multipliers, because silently wrong labels
+                    # are worse than the abort this is replacing
+                    saved_attrs = ('units', 'instance_field',
+                                   'instance_ofs', 'instance_len')
+                    saved = [getattr(fmtu, a, None) for a in saved_attrs]
+                    try:
+                        fmtu.set_unit_ids(getattr(m, 'UnitIds', None),
+                                          self.unit_lookup)
+                        fmtu.set_mult_ids(getattr(m, 'MultIds', None),
+                                          self.mult_lookup)
+                    except Exception:
+                        for a, v in zip(saved_attrs, saved):
+                            setattr(fmtu, a, v)
+                        raise
 
             if m.get_type() == 'UNIT':
                 unitid = getattr(m, 'Id', None)
@@ -1855,8 +1920,12 @@ class DFReader_text(DFReader):
                 # MULT_TO_PREFIX table, we round them to 7 significant decimal digits
                 mult = float("%.7g" % (mult))
                 self.mult_lookup[chr(multid)] = mult
-        except Exception:
-            pass
+        except Exception as ex:
+            # the metadata could not be applied; do not hand the malformed row
+            # to callers either, since they read the same fields and would
+            # raise on it in turn (mavlogdump --format json, for one)
+            self._report_skipped_line(line_start, ex)
+            return _SKIP_LINE
 
         self._add_msg(m)
 
