@@ -5,7 +5,9 @@ GENDIR ?= ../../include_v2.0
 GTESTSRC ?= /usr/src/gtest/src/gtest-all.cc
 MSGDEFDIR ?= ../../../../../message_definitions/v1.0
 
-DIALECTS := $(notdir $(shell find $(GENDIR) -mindepth 1 -maxdepth 1 -type d))
+# a dialect is a directory with a mavlink.h; an included file without
+# messages, such as wip_deprecated_superseded_base, gets none
+DIALECTS := $(notdir $(patsubst %/mavlink.h,%,$(wildcard $(GENDIR)/*/mavlink.h)))
 TARGETS := $(foreach d,$(DIALECTS),mavtest_$(d))
 
 all: run_tests test_diagnostics test_diagnostics_positive test_gtestsuite_diagnostics test_gtestsuite_diagnostics_skipwip
