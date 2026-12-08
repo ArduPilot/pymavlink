@@ -18,7 +18,7 @@ signatures. Optional compilers/runtimes are detected and reported as skips.
 | C | Encode/decode, wide targets derived from payload target fields | GCC |
 | Python/Python3 | Encode/decode, wide targets derived from payload target fields | Python |
 | JavaScript_NextGen | Encode/decode, wide targets derived from payload target fields | Node |
-| Lua | Decode C message structures; explicit layout selection for reduced payload buffers | Lua 5.3/5.4 shared library |
+| Lua | Decode C message structures, explicit layout selection for reduced payload buffers; `decode_frame` decodes a wire frame | Lua 5.3/5.4 shared library |
 | C++11 | Full-width typed targets; `Message::pack()` uses the C extended-header finalizer | G++ |
 | ObjC | Full-width source and target properties using the C framing implementation | Apple Foundation/ARC; GNUstep syntax check |
 | Java | Encode/decode full-width IDs, including signatures and replay checks | JDK |
@@ -173,6 +173,12 @@ Lua's `decode(message, message_map, wide_sysid)` and
 layout is independent of the packet's SYSID32 flag. Omit the argument only for
 the default full-size layouts; reduced `MAVLINK_MAX_PAYLOAD_LEN` values can make
 the layouts indistinguishable by size and must specify it.
+
+`decode_frame(frame, msg_map)` decodes a message from its MAVLink 1 or 2 wire frame
+instead of a C structure, so it does not depend on either layout and needs no layout
+argument. It handles the 32 bit system and target headers and the signature block
+(passed through, not verified), checks the CRC over the frame as received, and restores
+trailing zero bytes dropped by MAVLink 2.
 
 ## C ABI compatibility
 
