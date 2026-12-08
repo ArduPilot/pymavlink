@@ -1197,6 +1197,12 @@ class DFReader_binary(DFReader):
                 self.offset = ofs
                 self._parse_next()
                 fmt = formats[mtype]
+                if fmt.len < 3:
+                    # a length below the 3-byte header would stop ofs advancing (matches dfindexer.c)
+                    print("bad FMT length %u for msg type 0x%02x (%u) at %d" % (fmt.len, mtype, mtype, ofs),
+                          file=sys.stderr)
+                    offsets[mtype].pop()
+                    break
                 lengths[mtype] = fmt.len
             elif formats[mtype].instance_field is not None:
                 fmt = formats[mtype]
@@ -1512,7 +1518,8 @@ class DFReader_binary(DFReader):
                     skip_type = None
                 # check we recognise this message type:
                 msg_type = hdr[2]
-                if msg_type in self.formats:
+                # a FMT length below the 3-byte header can't be stepped over; treat it as unknown
+                if msg_type in self.formats and self.formats[msg_type].len >= 3:
                     # recognised message found
                     self.prev_type = msg_type
                     break;
