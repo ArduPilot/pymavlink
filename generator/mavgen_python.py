@@ -1074,6 +1074,36 @@ class MAVLink(object):
         self.signing.timestamp = max(self.signing.timestamp, timestamp)
         return True
 
+    def _verify_signature(self, msgbuf: bytearray, signature_len: int, srcSystem: int, srcComponent: int, msgId: int) -> bool:
+        """apply MAVLink2 signing policy and return whether the packet has a valid signature"""
+        sig_ok = False
+        if signature_len == MAVLINK_SIGNATURE_BLOCK_LEN:
+            self.signing.sig_count += 1
+        if self.signing.secret_key is not None:
+            accept_signature = False
+            if signature_len == MAVLINK_SIGNATURE_BLOCK_LEN:
+                sig_ok = self.check_signature(msgbuf, srcSystem, srcComponent)
+                accept_signature = sig_ok
+                if sig_ok:
+                    self.signing.goodsig_count += 1
+                else:
+                    self.signing.badsig_count += 1
+                if not accept_signature and self.signing.allow_unsigned_callback is not None:
+                    accept_signature = self.signing.allow_unsigned_callback(self, msgId)
+                    if accept_signature:
+                        self.signing.unsigned_count += 1
+                    else:
+                        self.signing.reject_count += 1
+            elif self.signing.allow_unsigned_callback is not None:
+                accept_signature = self.signing.allow_unsigned_callback(self, msgId)
+                if accept_signature:
+                    self.signing.unsigned_count += 1
+                else:
+                    self.signing.reject_count += 1
+            if not accept_signature:
+                raise MAVError("Invalid signature")
+        return sig_ok
+
     def _decode_header(self, msgbuf: bytearray) -> Tuple[bytes, int, int, int, int, int, int, int, int, Optional[int]]:
         """decode the header of a MAVLink buffer, handling the SYSID32 and
         TARGET32 extended headers"""
@@ -1129,7 +1159,12 @@ class MAVLink(object):
             raise MAVError("invalid MAVLink message length. Got %u expected %u, msgId=%u headerlen=%u" % (len(msgbuf) - (headerlen + 2 + signature_len), mlen, msgId, headerlen))
 
         if mapkey not in mavlink_map:
-            return MAVLink_unknown(msgId, msgbuf)
+            sig_ok = self._verify_signature(msgbuf, signature_len, srcSystem, srcComponent, msgId)
+            unknown_msg = MAVLink_unknown(msgId, msgbuf)
+            unknown_msg._signed = sig_ok
+            if unknown_msg._signed:
+                unknown_msg._link_id = msgbuf[-13]
+            return unknown_msg
 
         # decode the payload
         msgtype = mavlink_map[mapkey]
@@ -1149,32 +1184,7 @@ class MAVLink(object):
         if crc != crc2.crc and not MAVLINK_IGNORE_CRC:
             raise MAVError("invalid MAVLink CRC in msgID %u 0x%04x should be 0x%04x" % (msgId, crc, crc2.crc))
 
-        sig_ok = False
-        if signature_len == MAVLINK_SIGNATURE_BLOCK_LEN:
-            self.signing.sig_count += 1
-        if self.signing.secret_key is not None:
-            accept_signature = False
-            if signature_len == MAVLINK_SIGNATURE_BLOCK_LEN:
-                sig_ok = self.check_signature(msgbuf, srcSystem, srcComponent)
-                accept_signature = sig_ok
-                if sig_ok:
-                    self.signing.goodsig_count += 1
-                else:
-                    self.signing.badsig_count += 1
-                if not accept_signature and self.signing.allow_unsigned_callback is not None:
-                    accept_signature = self.signing.allow_unsigned_callback(self, msgId)
-                    if accept_signature:
-                        self.signing.unsigned_count += 1
-                    else:
-                        self.signing.reject_count += 1
-            elif self.signing.allow_unsigned_callback is not None:
-                accept_signature = self.signing.allow_unsigned_callback(self, msgId)
-                if accept_signature:
-                    self.signing.unsigned_count += 1
-                else:
-                    self.signing.reject_count += 1
-            if not accept_signature:
-                raise MAVError("Invalid signature")
+        sig_ok = self._verify_signature(msgbuf, signature_len, srcSystem, srcComponent, msgId)
 
         csize = msgtype.unpacker.size
         mbuf = msgbuf[headerlen : -(2 + signature_len)]
