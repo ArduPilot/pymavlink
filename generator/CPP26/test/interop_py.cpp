@@ -7,6 +7,9 @@
 //                             for enums, as JSON with names, as YAML, and then an empty line
 //   interop_py sign <count> <key> <link id> <timestamp>
 //                             as emit, with every frame signed; the timestamp grows by one a frame
+//   interop_py sign-lines     reads lines "<key> <link id> <timestamp> <system> <component> <sequence>
+//                             <seed>" and prints for each the frame of a random message, as hex,
+//                             signed as the line says; the key "-" asks for an unsigned frame
 //   interop_py verify <key> <link id> <timestamp>
 //                             reads frames as hex lines and passes them through one receiver that
 //                             has this signing state; prints "<signature status> <timestamp of the
@@ -157,19 +160,25 @@ std::string hex(std::span<const std::byte> bytes) {
   return out;
 }
 
+template <class M>
+M random_message(Random& r) {
+  M msg{};
+  template for (constexpr std::meta::info field : mav::detail::fields(^^M)) {
+    if constexpr (mav::detail::has_annotation<mav::target_system_t>(field)) {
+      msg.[:field:] = random_system(r);
+    } else {
+      fill(r, msg.[:field:]);
+    }
+  }
+  return msg;
+}
+
 template <std::meta::info Dialect>
 void emit(Random& r, int count, mav::SigningLink* signing = nullptr) {
   template for (constexpr std::meta::info type : mav::dialect_messages<Dialect>) {
     using M = typename[:type:];
     for (int i = 0; i < count; ++i) {
-      M msg{};
-      template for (constexpr std::meta::info field : mav::detail::fields(^^M)) {
-        if constexpr (mav::detail::has_annotation<mav::target_system_t>(field)) {
-          msg.[:field:] = random_system(r);
-        } else {
-          fill(r, msg.[:field:]);
-        }
-      }
+      const M msg = random_message<M>(r);
       const mav::Address from{1 + (r.below(2) ? r.below(255) : static_cast<std::uint32_t>(r.next() >> 8)),
                               static_cast<std::uint8_t>(r.next())};
       const std::uint8_t sequence = static_cast<std::uint8_t>(r.next());
@@ -247,9 +256,47 @@ mav::SigningLink signing_link(const char* key_hex, const char* link_id, const ch
 
 // Signature checks, by one receiver for the whole input: what it saw before decides whether
 // a frame is new or replayed.
+// Signs what each input line asks for; answers line by line, so that the caller can choose
+// the next frame by what happened to the last one.
+int sign_lines() {
+  std::string key;
+  std::string link_id;
+  std::string timestamp;
+  std::uint32_t system = 0;
+  unsigned component = 0;
+  unsigned sequence = 0;
+  std::uint64_t seed = 0;
+  while (std::cin >> key >> link_id >> timestamp >> system >> component >> sequence >> seed) {
+    Random r{seed | 1};  // never zero
+    mav::SigningLink link = signing_link(key.c_str(), link_id.c_str(), timestamp.c_str());
+    mav::SigningLink* const signing = key == "-" ? nullptr : &link;
+    const mav::Address from{system, static_cast<std::uint8_t>(component)};
+    const std::uint8_t seq = static_cast<std::uint8_t>(sequence);
+    std::array<std::byte, mav::max_frame_size> frame{};
+    std::size_t size = 0;
+    switch (r.below(4)) {  // short and long, with a target and without
+      case 0:
+        size = mav::encode(random_message<mavlink::common::HEARTBEAT>(r), from, seq, frame, signing);
+        break;
+      case 1:
+        size = mav::encode(random_message<mavlink::common::TIMESYNC>(r), from, seq, frame, signing);
+        break;
+      case 2:
+        size = mav::encode(random_message<mavlink::common::STATUSTEXT>(r), from, seq, frame, signing);
+        break;
+      default:
+        size = mav::encode(random_message<mavlink::common::PARAM_SET>(r), from, seq, frame, signing);
+        break;
+    }
+    std::printf("%s\n", hex(std::span(frame).first(size)).c_str());
+    std::fflush(stdout);
+  }
+  return 0;
+}
+
 int verify(mav::SigningLink link) {
   constexpr mav::Table table{mavlink::common::entries()};
-  mav::Receiver<16> receiver{table, &link};
+  mav::Receiver<64> receiver{table, &link};
   std::string line;
   while (std::getline(std::cin, line)) {
     const auto [bytes, size] = from_hex(line);
@@ -309,11 +356,15 @@ int main(int argc, char** argv) {
     emit<^^mavlink::common>(r, std::atoi(argv[2]), &link);
     return 0;
   }
+  if (argc == 2 && std::strcmp(argv[1], "sign-lines") == 0) {
+    return sign_lines();
+  }
   if (argc == 5 && std::strcmp(argv[1], "verify") == 0) {
     return verify(signing_link(argv[2], argv[3], argv[4]));
   }
   std::fprintf(stderr,
                "usage: interop_py emit <count> | echo | text | sign <count> <key> <link id> <timestamp> | "
+               "sign-lines | "
                "verify <key> <link id> <timestamp>\n");
   return 2;
 }
