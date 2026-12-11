@@ -1,0 +1,232 @@
+# C++26 MAVLink 2 library
+
+A MAVLink 2 library for C++26 and its pymavlink generator target (`--lang C++26`).
+The generator writes plain structs with annotations; one generic library, which reads the
+annotations by reflection, does the encoding, decoding, parsing, signing and routing.
+
+Status: a working draft. It needs GCC 16.2 or later (`-std=c++26 -freflection`); no other
+compiler implements what it uses yet. MAVLink 1 is not supported.
+
+## Quick start
+
+Generate a dialect and the library headers next to it:
+
+```sh
+python3 -m pymavlink.tools.mavgen --lang C++26 --wire-protocol 2.0 -o out message_definitions/v1.0/common.xml
+```
+
+```cpp
+#include "common.hpp"     // generated
+#include "mav/codec.hpp"
+#include "mav/parser.hpp"
+
+using namespace mavlink::common;
+
+constexpr mav::Table table{mavlink::common::entries()};  // built at compile time
+
+// Sending. We are system 1, component 1.
+mav::Sender link{{1, 1}};
+std::array<std::byte, mav::max_frame_size> out;
+HEARTBEAT beat{};
+beat.type = MAV_TYPE::QUADROTOR;
+beat.autopilot = MAV_AUTOPILOT::FLIX;
+std::size_t size = link.encode(beat, out);
+
+// Receiving. Bytes come in pieces of any size.
+mav::Parser parser{table};
+parser.feed(bytes_read, [&](const mav::Received& received) {
+  COMMAND_LONG command;
+  if (mav::decode(received.frame, command)) {
+    // ...
+  }
+});
+```
+
+`test/example.cpp` is a longer tour: a signed request to a 32-bit system ID, the reply,
+routing, and code that builds against older and newer message definitions. It is built and
+run by the tests.
+
+Build with `g++ -std=c++26 -freflection -I out`. The library is header-only, does not
+allocate, does not throw and builds with `-fno-exceptions -fno-rtti`.
+
+## What the generator writes
+
+For each dialect `<name>`:
+
+- `<name>.hpp`: the enums and message structs in `namespace mavlink::<name>`, with
+  using-declarations for everything the included dialects define, so user code names a
+  message through the dialect it builds against and does not break when a message moves
+  between dialects.
+- `<name>_features.hpp`: a macro `MAVLINK_HAS_<MESSAGE>` and `MAVLINK_HAS_<MESSAGE>_<field>`
+  for each message and field.
+- `shared_enums.hpp`, only if an enum is extended by several dialects (see below).
+- `mav/`: a copy of the library headers.
+
+A message is an aggregate in the field order of the XML:
+
+```cpp
+/// Time synchronization message. ...
+struct [[=mav::message{.id = 111, .crc_extra = 34, .min_len = 16, .max_len = 18}]] TIMESYNC {
+  /// Time sync timestamp 1. Syncing: 0. Responding: Timestamp of responding component.
+  /// Units: ns.
+  [[=mav::wire{0}]] std::int64_t tc1;
+
+  /// Time sync timestamp 2. Timestamp of syncing component (mirrored in response).
+  /// Units: ns.
+  [[=mav::wire{8}]] std::int64_t ts1;
+
+  /// Target system id. Request: 0 (broadcast) or id of specific system. ...
+  [[=mav::wire{16}, =mav::extension, =mav::target_system]] mav::SystemId target_system;
+
+  /// Target component id. ...
+  [[=mav::wire{17}, =mav::extension, =mav::target_component]] mav::ComponentId target_component;
+};
+```
+
+## The library
+
+| Header | What it has |
+| --- | --- |
+| `mav/codec.hpp` | `encode`, `encode_to`, `decode`, `Sender` (sending side of a link) |
+| `mav/parser.hpp` | `Parser`, `Receiver` (parser plus signature check) |
+| `mav/router.hpp` | `Router`: which links a frame goes to |
+| `mav/signing.hpp` | `SigningLink`, `SigningStreams`: MAVLink 2 signing |
+| `mav/address.hpp` | `target`, `set_target`, `source_of`, `target_of` |
+| `mav/features.hpp` | `has_message`, `has_field`, `set<"name">`, `get_or<"name">`, ... |
+| `mav/param.hpp` | parameter values in the float of `PARAM_VALUE` / `PARAM_SET` |
+| `mav/frame.hpp` | `FrameView`: a frame as its bytes, header fields read on demand |
+| `mav/entry.hpp` | `Entry`, `Table`: what is known about a message without its type |
+| `mav/types.hpp` | `SystemId`, `ComponentId`, `MessageId`, `Address`, `chars<N>` |
+| `mav/annotations.hpp`, `mav/reflect.hpp` | the annotations and how they are read |
+| `mav/crc.hpp`, `mav/sha256.hpp` | the checksum and the hash |
+| `mav/check.hpp` | tests only: recomputes layout and `CRC_EXTRA` from a struct |
+
+The declarations carry documentation comments; Doxygen 1.18 reads the headers.
+
+## Why it is built this way
+
+**Data from the generator, code from the compiler.** The C and C++11 targets generate a
+serializer per message. Here the generator writes only what the XML says, as structs and
+annotations, and the encoder is one loop over a struct's fields that the compiler expands
+per message. The generated headers are data that can be read and reviewed; the logic exists
+once and is tested once.
+
+**Structs in XML order, layout in annotations.** On the wire, fields are sorted by size and
+extensions follow in XML order, so a struct cannot mirror the wire without packing and
+surprises. The struct therefore keeps the order of the documentation, and each field's wire
+offset is an annotation. The generator already knows offsets, lengths and `CRC_EXTRA`, so it
+writes them down; computing them by reflection in every build would cost compile time for
+nothing. A test (`mav/check.hpp`) recomputes them by reflection and compares, so a generator
+bug cannot hide.
+
+**Typed fields.** A field that takes its values from an enum has that enum as its type, and
+the enum has the field's size as its underlying type, when all fields that use the enum
+agree on it (189 of 195 enum fields in `common`). Enumerators drop the enum's prefix:
+`MAV_TYPE::QUADROTOR`. A message ID is its own type, `mav::MessageId`, so that it cannot be
+passed where a system ID is expected.
+
+**32-bit system IDs without a sentinel in user code.** With `MAVLINK_IFLAG_SYSID32` and
+`MAVLINK_IFLAG_TARGET32`, a source or target above 255 travels in an extended header and the
+payload byte holds 255. As the struct is not the wire image, a target system field is simply
+32 bits wide; encode and decode move it to and from the header as needed. Code that only
+wants to address a message uses `mav::Address`, `mav::target(msg)`, `mav::set_target()` and
+`sender.encode_to(address, msg, out)`, which find the fields by annotation: a few messages
+name them differently.
+
+**`char[N]` fields have two setters.** A string shorter than N is NUL-terminated on the wire
+and one of exactly N characters is not; some fields are documented as always terminated,
+and the XML does not say which. `chars<N>::set()` fills all N, `set_z()` keeps a terminator,
+and the caller picks.
+
+**No I/O, no threads, no policy.** The library turns messages into bytes and bytes into
+messages. It reads and writes buffers the caller owns and keeps per-link state in objects
+the caller owns (`Sender`, `Parser` or `Receiver`, `SigningLink`), so it fits a bare-metal
+loop as well as an asynchronous framework, and two links never share hidden state.
+
+**Two layers.** The frame layer (`FrameView`, `Table`, `Parser`, `Router`, signing) knows a
+message only as an `Entry`: ID, `CRC_EXTRA`, lengths and where the target fields are. A
+router works on this layer alone and never instantiates a message type. The typed layer
+(`encode`, `decode`) is paid for per message that is actually used.
+
+**The parser reports, the caller decides.** A frame is delivered with what was found: known
+or unknown message, CRC good or bad or not checkable, and with `Receiver` the result of the
+signature check. Whether to drop a frame with a bad signature, or to forward a message the
+table does not know, is for the application: a router and a flight controller answer
+differently. By default only frames with a good CRC are delivered, and after anything else
+the search goes on from the next byte, so a real frame inside a false one is not lost.
+A frame that lies whole in the caller's buffer is not copied.
+
+**The router reads addresses only.** `Router::route()` returns a bit mask of links for a
+frame; it does not decode, copy or send. It learns where systems are from the frames it is
+given and forgets them when the caller's `tick()` says they have been silent.
+
+**Two ways to ask what exists.** Code that must build against older and newer definitions
+needs to know at compile time whether a message, field or enumerator is there.
+`mav::has_field<M, "name">`, `mav::set<"name">(msg, value)` and the like answer by name and
+compile either way; they cover fields and enumerators. They cannot help code that names a
+missing type, so the generator also writes `MAVLINK_HAS_...` macros for `#if`.
+
+**Enums that several dialects extend are defined once.** `ardupilotmega` and others add
+entries to `MAV_CMD` of `common`, and not every dialect that does so includes `common`.
+A C++ enum cannot be extended later, and defining it per dialect behind include guards
+would make its content depend on include order. Such an enum is defined once, with all
+entries, in `mavlink::shared`, and each dialect names it with a using-declaration.
+
+**Everything is `constexpr`.** Encoding, decoding, parsing, signing and routing run in
+constant expressions, so most tests are `static_assert`s: a wrong byte fails the build.
+The code that runs may differ from the code the compiler evaluates in three places (plain
+`memcpy` for scalars, the CRC tables, the SHA instructions), and each of these is compared
+with its compile-time twin by a test.
+
+**Speed where it is free.** The CRC is computed eight bytes at a time with tables (4 KiB of
+constant data; `-DMAV_CRC_NO_TABLES` removes them). SHA-256 uses the x86 SHA or ARMv8 SHA2
+instructions when the build enables them (`-msha -msse4.1`, `+sha2`); there is no run-time
+detection, and `-DMAV_SHA256_PORTABLE` keeps them out.
+
+## Tests
+
+`test/run.sh <message_definitions/v1.0> [build dir]` builds and runs everything. It needs
+GCC 16, Python and the MAVLink XML files; clang-format is optional.
+
+| Test | What it shows |
+| --- | --- |
+| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, annotations against reflection |
+| `interop_c.cpp` | random messages against the generated C library: same bytes, each side parses the other; signed frames; parameter union |
+| `parser_c.cpp` | random noisy streams: every undamaged frame is found, compared with a reference scan and the C parser |
+| `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each |
+| `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions |
+| `all_dialects_test.cpp` | all dialects of `all.xml` compile together |
+| `router_test.cpp` | the router's table against a model; prints a throughput figure |
+| `crc_test.cpp`, `sha256_test.cpp` | the code that runs against the code the compiler evaluates and against known values |
+| `example.cpp` | the example builds and runs |
+
+## Measured
+
+On a Ryzen 7 9700X, GCC 16.2, `-O2`, one core:
+
+- Parsing, CRC check and routing of frames in memory: 25 million frames per second.
+  No sockets and no copying to output links are in this figure.
+- Encoding an `ATTITUDE_QUATERNION`: 62 ns. Signing adds about 305 ns with the portable
+  hash and about 100 ns with the SHA instructions.
+- Sizes on x86-64: `Sender` 24 bytes, `Parser` 328, `Receiver<16>` 600, `Router<64>` 1296.
+- Including the generated `common.hpp` takes 0.45 s; building the table of all 390 messages
+  of `all.xml` takes 2.6 s.
+
+Built for a T-Head C906 (RV64) and for AArch64, the compile-time tests pass and the CRC and
+SHA-256 tests pass under QEMU. The tests against the C library passed there at an earlier
+state of the code; the others have not been run there. A big-endian build compiles; it has
+never run.
+
+## Not done
+
+- MAVLink 1.
+- Clang: it has no annotations yet. clang-format 23 handles the library but pulls
+  annotations apart, so generated headers switch it off.
+- C++ modules.
+- Fuzzing, and signing against pymavlink.
+- A Cortex-M measurement: there is no `arm-none-eabi` GCC 16 to hand yet.
+- Helpers for further sub-protocols; `mav/param.hpp` is the only one.
+- Messages that use `char[N]` for raw bytes (`PARAM_EXT_SET.param_value`) get `chars<N>`
+  like text.
+- The `<ENUM>_ENUM_END` entries of the C library are not generated: they are not values of
+  the enum, and reflection can list an enum's entries where a count is needed.
