@@ -94,6 +94,8 @@ struct [[=mav::message{.id = 111, .crc_extra = 34, .min_len = 16, .max_len = 18}
 | `mav/address.hpp` | `target`, `set_target`, `source_of`, `target_of` |
 | `mav/features.hpp` | `has_message`, `has_field`, `set<"name">`, `get_or<"name">`, ... |
 | `mav/param.hpp` | parameter values in the float of `PARAM_VALUE` / `PARAM_SET` |
+| `mav/visit.hpp` | `visit`: decode a frame whose message type is known only at run time |
+| `mav/text.hpp` | optional: `to_json`, `to_yaml`, `enumerator_name`, `message_name`, for logs |
 | `mav/frame.hpp` | `FrameView`: a frame as its bytes, header fields read on demand |
 | `mav/entry.hpp` | `Entry`, `Table`: what is known about a message without its type |
 | `mav/types.hpp` | `SystemId`, `ComponentId`, `MessageId`, `Address`, `chars<N>` |
@@ -178,6 +180,19 @@ The code that runs may differ from the code the compiler evaluates in three plac
 `memcpy` for scalars, the CRC tables, the SHA instructions), and each of these is compared
 with its compile-time twin by a test.
 
+**Text for logs is optional and written by reflection.** `mav/text.hpp` writes any message
+as JSON (one line) or YAML (one list item), with enums and flags by name. Nothing else
+includes it. With `mav::visit` a logger handles every message of a dialect in three lines:
+
+```cpp
+mav::visit<^^mavlink::common>(received.frame, [&](const auto& msg) {
+  mav::to_json(msg, [&](std::string_view piece) { log.write(piece); });
+});
+```
+
+This is the one place where the cost is per message of the dialect and not per message
+used: `visit` instantiates its function for all of them.
+
 **Speed where it is free.** The CRC is computed eight bytes at a time with tables (4 KiB of
 constant data; `-DMAV_CRC_NO_TABLES` removes them). SHA-256 uses the x86 SHA or ARMv8 SHA2
 instructions when the build enables them (`-msha -msse4.1`, `+sha2`); there is no run-time
@@ -186,7 +201,10 @@ detection, and `-DMAV_SHA256_PORTABLE` keeps them out.
 ## Tests
 
 `test/run.sh <message_definitions/v1.0> [build dir]` builds and runs everything. It needs
-GCC 16, Python and the MAVLink XML files; clang-format is optional.
+GCC 16 (`CXX` names the compiler), Python and the XML files of upstream MAVLink
+(`mavlink/mavlink`): the tests use the 32-bit target of `TIMESYNC`, which ArduPilot's copy
+does not have yet. clang-format, PyYAML and the sanitizer libraries are used if present.
+The `cpp26-tests` job of `.github/workflows/test.yml` runs it on Ubuntu 26.10 with `g++-16`.
 
 | Test | What it shows |
 | --- | --- |
@@ -194,7 +212,8 @@ GCC 16, Python and the MAVLink XML files; clang-format is optional.
 | `interop_c.cpp` | random messages against the generated C library: same bytes, each side parses the other; signed frames; parameter union |
 | `parser_c.cpp` | random noisy streams: every undamaged frame is found, compared with a reference scan and the C parser |
 | `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each |
-| `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions |
+| `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions; its JSON against the values sent and its YAML against the JSON |
+| `fuzz.cpp` | streams built from arbitrary bytes: the frames found do not depend on how the stream is cut, every byte is accounted for, every message decodes, encodes back and writes as clean text |
 | `all_dialects_test.cpp` | all dialects of `all.xml` compile together |
 | `router_test.cpp` | the router's table against a model; prints a throughput figure |
 | `crc_test.cpp`, `sha256_test.cpp` | the code that runs against the code the compiler evaluates and against known values |
@@ -211,6 +230,8 @@ On a Ryzen 7 9700X, GCC 16.2, `-O2`, one core:
 - Sizes on x86-64: `Sender` 24 bytes, `Parser` 328, `Receiver<16>` 600, `Router<64>` 1296.
 - Including the generated `common.hpp` takes 0.45 s; building the table of all 390 messages
   of `all.xml` takes 2.6 s.
+- Text: JSON for two messages is 8 KiB of code at `-Os`; for all 235 messages of `common`
+  through `mav::visit`, 300 KiB including their decoders and name tables.
 
 Built for a T-Head C906 (RV64) and for AArch64, the compile-time tests pass and the CRC and
 SHA-256 tests pass under QEMU. The tests against the C library passed there at an earlier
@@ -223,7 +244,10 @@ never run.
 - Clang: it has no annotations yet. clang-format 23 handles the library but pulls
   annotations apart, so generated headers switch it off.
 - C++ modules.
-- Fuzzing, and signing against pymavlink.
+- Fuzzing with coverage feedback. `test/fuzz.cpp` has the entry point fuzzers call, but so
+  far it has only been run with random inputs under the address and undefined-behaviour
+  sanitizers: libFuzzer needs Clang, and AFL++ needs its GCC plugin built for this GCC.
+- Signing against pymavlink.
 - A Cortex-M measurement: there is no `arm-none-eabi` GCC 16 to hand yet.
 - Helpers for further sub-protocols; `mav/param.hpp` is the only one.
 - Messages that use `char[N]` for raw bytes (`PARAM_EXT_SET.param_value`) get `chars<N>`
