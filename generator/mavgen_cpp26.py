@@ -30,7 +30,7 @@ CXX_TYPE = {
 UNSIGNED_BY_SIZE = {1: 'uint8_t', 2: 'uint16_t', 4: 'uint32_t', 8: 'uint64_t'}
 
 FIXED_HEADERS = ['annotations.hpp', 'check.hpp', 'codec.hpp', 'crc.hpp', 'entry.hpp', 'frame.hpp',
-                 'parser.hpp', 'reflect.hpp', 'sha256.hpp', 'signing.hpp', 'types.hpp']
+                 'parser.hpp', 'reflect.hpp', 'router.hpp', 'sha256.hpp', 'signing.hpp', 'types.hpp']
 
 
 def one_line(text):

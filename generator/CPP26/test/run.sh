@@ -19,6 +19,10 @@ for t in interop_c parser_c; do
     "$build/$t"
 done
 
+# The router: its table against a model, and a throughput figure.
+g++ $flags -O2 "$here/test/router_test.cpp" -o "$build/router_test"
+"$build/router_test"
+
 # The generator: the whole common dialect against the C library.
 (cd "$here/../../.." && python3 -m pymavlink.tools.mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26" "$xml/common.xml" >/dev/null)
 g++ -std=c++26 -freflection -Wall -Wextra -O2 -Wno-address-of-packed-member -I"$build/cpp26" -isystem "$build/c" \

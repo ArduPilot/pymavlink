@@ -9,6 +9,7 @@
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
 #include "mav/parser.hpp"
+#include "mav/router.hpp"
 #include "mav/sha256.hpp"
 #include "mav/signing.hpp"
 #include <string_view>
@@ -334,6 +335,81 @@ constexpr bool parser_takes_signed_frames() {
   return e.size == 17 + 18 + 2 + 13 && found == 1;
 }
 static_assert(parser_takes_signed_frames());
+
+// Router: addresses read from frames.
+static_assert(mav::source_of(encode(heartbeat, {70000, 2}).frame()) == mav::Address{70000, 2});
+static_assert(mav::target_of(encode(heartbeat).frame(), table.find(mav::id_of<HEARTBEAT>)) == mav::Address{0, 0});
+static_assert(mav::target_of(encode(param_set()).frame(), table.find(mav::id_of<PARAM_SET>)) == mav::Address{255, 1});
+static_assert(mav::target_of(encode(wide_target).frame(), table.find(mav::id_of<TIMESYNC>)) == mav::Address{100000, 9});
+// An unknown message: the header target is still seen, a payload target is not.
+static_assert(mav::target_of(encode(wide_target).frame(), nullptr) == mav::Address{100000, 0});
+static_assert(mav::target_of(encode(param_set()).frame(), nullptr) == mav::Address{0, 0});
+// Target fields that were trimmed away read as zero.
+static_assert(mav::target_of(encode(TIMESYNC{.tc1 = 1}).frame(), table.find(mav::id_of<TIMESYNC>)) == mav::Address{0, 0});
+
+constexpr bool router_routes() {
+  constexpr mav::LinkMask a = 1, b = 2, c = 4;
+  mav::Router<16> router{a | b | c};
+  bool ok = router.route(mav::Address{0, 0}, 0) == (b | c);  // broadcast: all but the source
+  ok = ok && router.route(mav::Address{7, 1}, 0) == 0;       // never heard: nowhere
+
+  ok = ok && router.learn({7, 1}, 1) && router.learn({7, 2}, 2) && router.learn({70000, 1}, 2);
+  ok = ok && router.route(mav::Address{7, 1}, 0) == b;        // the component
+  ok = ok && router.route(mav::Address{7, 2}, 0) == c;
+  ok = ok && router.route(mav::Address{7, 0}, 0) == (b | c);  // the whole system
+  ok = ok && router.route(mav::Address{7, 9}, 0) == (b | c);  // unknown component: its system
+  ok = ok && router.route(mav::Address{70000, 1}, 0) == c;
+  ok = ok && router.route(mav::Address{7, 1}, 1) == 0;        // not back where it came from
+  ok = ok && router.route(mav::Address{7, 0}, 1) == c;
+
+  // A whole frame: the sender is learned, the target looked up.
+  ok = ok && router.route(encode(param_set(), {9, 9}).frame(), table.find(mav::id_of<PARAM_SET>), 0) == 0;  // to 255: unknown
+  ok = ok && router.route(mav::Address{9, 9}, 1) == a;
+  router.set_links(a | b);
+  ok = ok && router.route(mav::Address{0, 0}, 0) == b && router.route(mav::Address{7, 0}, 0) == b;  // link c is gone
+  return ok;
+}
+static_assert(router_routes());
+
+constexpr bool router_forgets() {
+  mav::Router<16> router{7};
+  router.learn({7, 1}, 1);
+  router.tick();
+  bool ok = router.route(mav::Address{7, 1}, 0) == 2;  // one tick: still known
+  router.learn({7, 1}, 2);                             // it moved to link 2
+  ok = ok && router.route(mav::Address{7, 1}, 0) == (2 | 4);
+  router.tick();
+  ok = ok && router.route(mav::Address{7, 1}, 0) == 4;  // link 1 dropped
+  router.tick();
+  router.tick();
+  return ok && router.route(mav::Address{7, 1}, 0) == 0 && router.size() == 0;
+}
+static_assert(router_forgets());
+
+// Many senders, more than fit: those that fit stay reachable through additions and removals.
+constexpr bool router_table_holds() {
+  mav::Router<64> router{3};
+  std::size_t learned = 0;
+  for (std::uint32_t system = 1; system <= 40; ++system) {
+    learned += router.learn({system * 1000, 1}, 1);  // two records each: the table fills up
+  }
+  bool ok = learned > 20 && learned < 40 && router.size() <= 63;
+  for (std::uint32_t system = 1; system <= learned; ++system) {
+    ok = ok && router.route(mav::Address{system * 1000, 1}, 0) == 2;
+  }
+  // Keep every third alive across two ticks; the others must go, the kept ones stay findable.
+  for (int round = 0; round < 2; ++round) {
+    router.tick();
+    for (std::uint32_t system = 3; system <= learned; system += 3) {
+      router.learn({system * 1000, 1}, 1);
+    }
+  }
+  for (std::uint32_t system = 1; system <= learned; ++system) {
+    ok = ok && router.route(mav::Address{system * 1000, 1}, 0) == (system % 3 == 0 ? 2u : 0u);
+  }
+  return ok && router.size() == 2 * (learned / 3);
+}
+static_assert(router_table_holds());
 
 }  // namespace
 
