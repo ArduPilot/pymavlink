@@ -188,6 +188,12 @@ def field_type(f, enum_types, visible_enums):
     return field_enum(f, enum_types, visible_enums) or CXX_TYPE[f.type]
 
 
+# Fields that hold a key or a password, by name in any message: SETUP_SIGNING.secret_key,
+# AUTH_KEY.key, CHANGE_OPERATOR_CONTROL.passkey, WIFI_CONFIG_AP.password, AIRLINK_AUTH.password.
+# The XML does not mark them, so a new one has to be added here.
+SECRET_FIELDS = ('key', 'passkey', 'password', 'secret_key')
+
+
 def field_annotations(m, f, index):
     '''the annotation list of a field'''
     notes = ['=mav::wire{%u}' % f.wire_offset]
@@ -197,6 +203,8 @@ def field_annotations(m, f, index):
         notes.append('=mav::target_system')
     if f.is_target_component:
         notes.append('=mav::target_component')
+    if f.name in SECRET_FIELDS:
+        notes.append('=mav::secret')
     return '[[%s]]' % ', '.join(notes)
 
 

@@ -8,6 +8,7 @@ Compares the C++26 library with pymavlink, in both directions, for every message
      same field values.
   3. The C++ side writes the messages of step 2 as JSON and as YAML (mav/text.hpp). The JSON
      must hold the values pymavlink sent; the YAML must read back as the same data as the JSON.
+     Keys and passwords must be hidden where their values were not asked for.
      The YAML part needs PyYAML and is skipped without it.
   4. Signing. The C++ side signs random messages: pymavlink must accept each frame and, signing
      the same message with the same key, link ID and timestamp, must produce the same bytes.
@@ -145,6 +146,12 @@ def without_nan(value):
     return value
 
 
+# Fields that hold a key or a password. Their value is written only on request: here in the
+# JSON with numbers, and not in the JSON with names or in the YAML.
+SECRET_FIELDS = {'key', 'passkey', 'password', 'secret_key'}
+SECRET_PLACEHOLDER = '<secret>'
+
+
 def check_text(cls, values, block, fail):
     '''one message in the three text forms, against the values that were sent'''
     parts = block.split('\n', 2)
@@ -167,8 +174,13 @@ def check_text(cls, values, block, fail):
     if list(names) != [cls.msgname] or list(names[cls.msgname]) != list(cls.fieldnames):
         return fail(cls.msgname, 'JSON with names has other fields\n  %s' % names_line)
     for name, value in names[cls.msgname].items():
-        # only a field that is one integer can change: to a name, or to a list of the names of bits
         number = numbers[cls.msgname][name]
+        if (value == SECRET_PLACEHOLDER) != (name in SECRET_FIELDS):
+            return fail(cls.msgname, 'field %s is %s\n  %s' % (
+                name, 'a secret that is written out' if name in SECRET_FIELDS else 'hidden', names_line))
+        if name in SECRET_FIELDS:
+            continue
+        # only a field that is one integer can change: to a name, or to a list of the names of bits
         if value != number and not (isinstance(number, int) and isinstance(value, (str, list))):
             return fail(cls.msgname, 'field %s differs between the two JSON forms\n  %s\n  %s' % (
                 name, numbers_line, names_line))

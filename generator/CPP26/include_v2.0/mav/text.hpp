@@ -26,7 +26,9 @@
 /// - `char[N]` as a string up to the first NUL. Bytes that are not valid UTF-8, and control
 ///   characters, are written as `\u00XX` escapes, so the output is always valid text;
 /// - a float that is not a number, or is infinite: `null` in JSON, which has no way to write
-///   them, and `.nan`, `.inf`, `-.inf` in YAML.
+///   them, and `.nan`, `.inf`, `-.inf` in YAML;
+/// - a key or a password (a field with the mav::secret annotation, `SETUP_SIGNING.secret_key`
+///   for one) as the string `<secret>`, unless TextOptions::secrets asks for the value.
 ///
 /// For a frame whose message type is known only at run time, see mav/visit.hpp.
 #pragma once
@@ -55,6 +57,9 @@ struct TextOptions {
   /// Write enums and flags by name. If false, as numbers: smaller, and the same as what
   /// other MAVLink tools write.
   bool enum_names = true;
+  /// Write the value of fields that hold a key or a password (mav::secret). If false, the
+  /// string "<secret>" stands for it, so that a log does not give keys away.
+  bool secrets = false;
 };
 
 namespace detail {
@@ -320,12 +325,17 @@ struct TextWriter {
         separator(first);
         name(field_name);
         put(':');
-        value(msg.[:field:]);
       } else {
         put("    ");
         name(field_name);
         put(": ");
+      }
+      if (has_annotation<secret_t>(field) && !options.secrets) {
+        quoted("<secret>");
+      } else {
         value(msg.[:field:]);
+      }
+      if constexpr (!json) {
         put('\n');
       }
     }

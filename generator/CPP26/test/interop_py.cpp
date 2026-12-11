@@ -318,7 +318,7 @@ int text() {
     const auto sink = [&](std::string_view piece) { out += piece; };
     const auto frame = mav::FrameView::from(std::span<const std::byte>(bytes).first(size));
     if (!frame || !mav::visit<^^mavlink::common>(*frame, [&](const auto& msg) {
-          mav::to_json(msg, sink, {.enum_names = false});
+          mav::to_json(msg, sink, {.enum_names = false, .secrets = true});
           out += '\n';
           mav::to_json(msg, sink);
           out += '\n';

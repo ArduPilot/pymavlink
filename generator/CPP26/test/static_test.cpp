@@ -825,6 +825,41 @@ constexpr bool visit_refuses_an_unknown_message() {
 }
 static_assert(visit_refuses_an_unknown_message());
 
+// Keys and passwords are marked by the generator and stay out of the text unless asked for.
+static_assert(mav::detail::has_annotation<mav::secret_t>(^^SETUP_SIGNING::secret_key) &&
+              mav::detail::has_annotation<mav::secret_t>(^^AUTH_KEY::key) &&
+              mav::detail::has_annotation<mav::secret_t>(^^CHANGE_OPERATOR_CONTROL::passkey) &&
+              mav::detail::has_annotation<mav::secret_t>(^^WIFI_CONFIG_AP::password) &&
+              !mav::detail::has_annotation<mav::secret_t>(^^SETUP_SIGNING::initial_timestamp) &&
+              !mav::detail::has_annotation<mav::secret_t>(^^WIFI_CONFIG_AP::ssid));
+constexpr SETUP_SIGNING setup_signing() {
+  SETUP_SIGNING msg{.target_system = 1, .target_component = 2, .initial_timestamp = 5};
+  msg.secret_key[0] = 171;
+  msg.secret_key[31] = 205;
+  return msg;
+}
+static_assert(json_of(setup_signing()).view() ==
+              R"({"SETUP_SIGNING":{"target_system":1,"target_component":2,"secret_key":"<secret>",)"
+              R"("initial_timestamp":5}})");
+static_assert(yaml_of(setup_signing()).view() ==
+              "- SETUP_SIGNING:\n"
+              "    target_system: 1\n"
+              "    target_component: 2\n"
+              "    secret_key: \"<secret>\"\n"
+              "    initial_timestamp: 5\n");
+static_assert(json_of(setup_signing(), {.secrets = true}).view().contains(R"("secret_key":[171,0,0,)") &&
+              json_of(setup_signing(), {.secrets = true}).view().contains(R"(,0,205],"initial_timestamp":5)") &&
+              yaml_of(setup_signing(), {.secrets = true}).view().contains("    secret_key: [171, 0, 0, "));
+constexpr bool passwords_are_hidden() {
+  WIFI_CONFIG_AP msg{};
+  msg.ssid.set("net");
+  msg.password.set("hunter2");
+  return json_of(msg).view().contains(R"("ssid":"net","password":"<secret>")") &&
+         !json_of(msg).view().contains("hunter2") && !yaml_of(msg).view().contains("hunter2") &&
+         json_of(msg, {.secrets = true}).view().contains(R"("password":"hunter2")");
+}
+static_assert(passwords_are_hidden());
+
 // Raw frames. From payload bytes, the same frame as from the struct.
 template <class M>
 constexpr Encoded encode_from_payload(const M& msg, mav::Address from = {1, 1}, mav::SigningLink* signing = nullptr) {

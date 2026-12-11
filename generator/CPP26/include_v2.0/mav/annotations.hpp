@@ -39,6 +39,7 @@ struct extension_t {};
 struct target_system_t {};
 struct target_component_t {};
 struct bitmask_t {};
+struct secret_t {};
 /// @}
 
 /// Field comes after `<extensions/>` in the XML.
@@ -50,5 +51,8 @@ inline constexpr target_system_t target_system{};
 inline constexpr target_component_t target_component{};
 /// Enum is a set of flags.
 inline constexpr bitmask_t bitmask{};
+/// Field holds a key or a password. Text output (mav/text.hpp) does not write its value unless
+/// it is asked to. The XML has no such mark: the generator knows these fields by name.
+inline constexpr secret_t secret{};
 
 }  // namespace mav
