@@ -74,3 +74,13 @@ echo "example: ok"
 mavgen --lang Python3 --wire-protocol 2.0 -o "$build/py/common_dialect.py" "$xml/common.xml"
 $cxx -std=c++26 -freflection -Wall -Wextra -O1 -I"$build/cpp26" "$here/test/interop_py.cpp" -o "$build/interop_py"
 python3 "$here/test/interop_py.py" "$build/interop_py" "$build/py/common_dialect.py" 50
+
+# Fuzzing harness with random inputs, built with the sanitizers if they are installed.
+# A fuzzer with coverage feedback goes further: see test/fuzz.cpp.
+sanitize="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+if ! echo 'int main() {}' | $cxx -x c++ $sanitize - -o "$build/sanitizer_probe" 2>/dev/null; then
+  echo "fuzz: the sanitizer libraries are not installed, running without them"
+  sanitize=
+fi
+$cxx -std=c++26 -freflection -Wall -Wextra -O1 -g $sanitize -I"$build/cpp26" "$here/test/fuzz.cpp" -o "$build/fuzz"
+"$build/fuzz" --random 200000
