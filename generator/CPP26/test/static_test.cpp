@@ -15,6 +15,8 @@
 #include "mav/router.hpp"
 #include "mav/sha256.hpp"
 #include "mav/signing.hpp"
+#include "mav/text.hpp"
+#include "mav/visit.hpp"
 
 namespace {
 
@@ -630,6 +632,134 @@ constexpr bool router_table_holds() {
   return ok && router.size() == 2 * (learned / 3);
 }
 static_assert(router_table_holds());
+
+// Text, for logs. Each form is compared with the exact text expected; float fields can be
+// written only at run time and are covered by the test against pymavlink.
+template <std::size_t N = 512>
+struct Text {
+  std::array<char, N> chars{};
+  std::size_t size = 0;
+
+  constexpr std::string_view view() const { return {chars.data(), size}; }
+};
+
+template <class M, std::size_t N = 512>
+constexpr Text<N> json_of(const M& msg, mav::TextOptions options = {}) {
+  Text<N> text;
+  text.size = mav::to_json(msg, text.chars, options);
+  return text;
+}
+
+template <class M>
+constexpr Text<> yaml_of(const M& msg, mav::TextOptions options = {}) {
+  Text<> text;
+  text.size = mav::to_yaml(msg, text.chars, options);
+  return text;
+}
+
+constexpr HEARTBEAT text_heartbeat() {
+  HEARTBEAT beat{};
+  beat.type = MAV_TYPE::QUADROTOR;
+  beat.autopilot = MAV_AUTOPILOT::FLIX;
+  beat.base_mode = MAV_MODE_FLAG{0x81};
+  beat.custom_mode = 4000000000;
+  beat.system_status = MAV_STATE{77};  // no entry has this value
+  return beat;
+}
+
+static_assert(
+    json_of(text_heartbeat()).view() ==
+    R"({"HEARTBEAT":{"type":"QUADROTOR","autopilot":"FLIX","base_mode":["CUSTOM_MODE_ENABLED","SAFETY_ARMED"],)"
+    R"("custom_mode":4000000000,"system_status":77,"mavlink_version":3}})");
+static_assert(json_of(text_heartbeat(), {.enum_names = false}).view() ==
+              R"({"HEARTBEAT":{"type":2,"autopilot":21,"base_mode":129,"custom_mode":4000000000,)"
+              R"("system_status":77,"mavlink_version":3}})");
+static_assert(yaml_of(text_heartbeat()).view() ==
+              "- HEARTBEAT:\n"
+              "    type: QUADROTOR\n"
+              "    autopilot: FLIX\n"
+              "    base_mode: [CUSTOM_MODE_ENABLED, SAFETY_ARMED]\n"
+              "    custom_mode: 4000000000\n"
+              "    system_status: 77\n"
+              "    mavlink_version: 3\n");
+
+// A buffer that is too small gets nothing; one of the exact size is enough.
+static_assert(json_of<HEARTBEAT, 20>(text_heartbeat()).size == 0);
+constexpr std::size_t exact = json_of(text_heartbeat()).size;
+static_assert(json_of<HEARTBEAT, exact>(text_heartbeat()).size == exact &&
+              json_of<HEARTBEAT, exact - 1>(text_heartbeat()).size == 0);
+
+// Through a function instead of a buffer: the same text, piece by piece.
+constexpr bool sink_gets_the_same_text() {
+  Text<> text;
+  mav::to_json(text_heartbeat(), [&](std::string_view piece) {
+    for (const char c : piece) {
+      text.chars[text.size++] = c;
+    }
+  });
+  return text.view() == json_of(text_heartbeat()).view();
+}
+static_assert(sink_gets_the_same_text());
+
+// Flags: bits without a name follow the names as one number; no bits set is an empty list.
+constexpr HEARTBEAT heartbeat_with_mode(std::uint8_t mode) {
+  HEARTBEAT beat{};
+  beat.base_mode = MAV_MODE_FLAG{mode};
+  return beat;
+}
+static_assert(json_of(heartbeat_with_mode(0)).view().contains(R"("base_mode":[],)"));
+static_assert(mav::enumerator_name(MAV_TYPE::QUADROTOR) == "QUADROTOR" && mav::enumerator_name(MAV_TYPE{250}).empty());
+static_assert(mav::message_name<ATTITUDE_QUATERNION> == "ATTITUDE_QUATERNION");
+
+// Strings: quotes, backslashes and control characters are escaped; valid UTF-8 passes; a byte
+// that is not valid UTF-8 is escaped, so the output is valid text whatever the field holds.
+constexpr STATUSTEXT text_status(std::string_view text) {
+  STATUSTEXT msg{};
+  msg.severity = MAV_SEVERITY::WARNING;
+  msg.text.set(text);
+  return msg;
+}
+static_assert(
+    json_of(text_status("say \"hi\"\t\\ \xd0\x96 \xff \xd0")).view() ==
+    "{\"STATUSTEXT\":{\"severity\":\"WARNING\",\"text\":\"say \\\"hi\\\"\\u0009\\\\ \xd0\x96 \\u00ff \\u00d0\","
+    "\"id\":0,\"chunk_seq\":0}}");
+static_assert(yaml_of(text_status("yes")).view() ==
+              "- STATUSTEXT:\n"
+              "    severity: WARNING\n"
+              "    text: \"yes\"\n"
+              "    id: 0\n"
+              "    chunk_seq: 0\n");
+static_assert(mav::detail::utf8_length("a") == 1 && mav::detail::utf8_length("\xd0\x96") == 2 &&
+              mav::detail::utf8_length("\xe2\x82\xac") == 3 && mav::detail::utf8_length("\xf0\x9f\x9a\x81") == 4);
+static_assert(mav::detail::utf8_length("\x80") == 0 && mav::detail::utf8_length("\xc0\xaf") == 0 &&
+              mav::detail::utf8_length("\xe0\x80\xaf") == 0 && mav::detail::utf8_length("\xed\xa0\x80") == 0 &&
+              mav::detail::utf8_length("\xf4\x90\x80\x80") == 0 && mav::detail::utf8_length("\xe2\x82") == 0);
+
+// YAML 1.1 reads some bare words as true, false or null; a name that is one of them is quoted.
+static_assert(mav::detail::yaml_plain("yaw") && mav::detail::yaml_plain("SAFETY_ARMED") &&
+              mav::detail::yaml_plain("x"));
+static_assert(!mav::detail::yaml_plain("y") && !mav::detail::yaml_plain("NO") && !mav::detail::yaml_plain("On") &&
+              !mav::detail::yaml_plain("null") && !mav::detail::yaml_plain("FALSE") && !mav::detail::yaml_plain("3D"));
+
+// A frame whose type is known only at run time: found among all messages of the dialect,
+// those of included dialects too, and handed over decoded.
+constexpr bool visit_finds(mav::FrameView frame, std::string_view expected_start) {
+  Text<> text;
+  const bool known =
+      mav::visit<^^mavlink::common>(frame, [&](const auto& msg) { text.size = mav::to_json(msg, text.chars); });
+  return known && text.view().starts_with(expected_start);
+}
+static_assert(visit_finds(encode(text_heartbeat()).frame(), R"({"HEARTBEAT":{"type":"QUADROTOR")"));
+static_assert(visit_finds(encode(text_status("hi")).frame(), R"({"STATUSTEXT":{"severity":"WARNING","text":"hi")"));
+static_assert(mav::all_messages<^^mavlink::common>.size() == mavlink::common::entries().size());
+
+constexpr bool visit_refuses_an_unknown_message() {
+  Encoded e = encode(text_heartbeat());
+  e.bytes[7] = std::byte{3};  // message ID 3: not in the dialect
+  bool called = false;
+  return !mav::visit<^^mavlink::common>(e.frame(), [&](const auto&) { called = true; }) && !called;
+}
+static_assert(visit_refuses_an_unknown_message());
 
 }  // namespace
 

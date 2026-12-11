@@ -6,16 +6,32 @@ Compares the C++26 library with pymavlink, in both directions, for every message
      values, and must encode those values to the same bytes.
   2. pymavlink encodes random messages of its own. The C++ side must decode each frame to the
      same field values.
+  3. The C++ side writes the messages of step 2 as JSON and as YAML (mav/text.hpp). The JSON
+     must hold the values pymavlink sent; the YAML must read back as the same data as the JSON.
+     The YAML part needs PyYAML and is skipped without it.
 
 Usage: interop_py.py <interop_py program> <generated Python dialect module> [count per message]
 
 The text form of a message is described in interop_py.cpp.
 '''
 import importlib.util
+import json
+import math
 import random
 import struct
 import subprocess
 import sys
+
+try:
+    import yaml
+    YamlLoader = getattr(yaml, 'CSafeLoader', yaml.SafeLoader)
+except ImportError:
+    yaml = None
+
+# Values a float field can hold that are easy to write wrongly: not a number, infinite, and
+# ones written with an exponent.
+SPECIAL_FLOATS = [math.nan, math.inf, -math.inf, 1e10, -2.5e-7, 16777216.0, 3.4028234663852886e+38]
+SPECIAL_DOUBLES = SPECIAL_FLOATS + [1e300, -4.9e-324, 0.1]
 
 INT_RANGE = {
     'int8_t': (-2**7, 2**7 - 1), 'uint8_t': (0, 2**8 - 1), 'int16_t': (-2**15, 2**15 - 1), 'uint16_t': (0, 2**16 - 1),
@@ -63,6 +79,8 @@ def random_scalar(rng, ctype):
     if rng.randrange(4) == 0:
         return 0
     if ctype in ('float', 'double'):
+        if rng.randrange(8) == 0:
+            return rng.choice(SPECIAL_FLOATS if ctype == 'float' else SPECIAL_DOUBLES)
         return rng.randrange(-100000, 100000) / 8
     low, high = INT_RANGE[ctype]
     return rng.randint(low, high) if rng.randrange(3) else rng.randint(max(low, -50), min(high, 50))
@@ -81,6 +99,78 @@ def random_values(rng, cls):
         else:
             values.append(random_scalar(rng, ctype))
     return values
+
+
+def as_float32(value):
+    return struct.unpack('<f', struct.pack('<f', value))[0]
+
+
+def json_of_value(ctype, length, value):
+    '''what a field must read back as from the JSON written by the C++ side'''
+    if ctype == 'char':
+        return value.decode('ascii')
+    if length:
+        return [json_of_value(ctype, 0, v) for v in value]
+    if ctype in ('float', 'double'):
+        return value if math.isfinite(value) else None
+    return value
+
+
+def round_floats(ctype, value):
+    '''a float field is written with the digits a 32-bit float needs; compare it as one'''
+    if isinstance(value, list):
+        return [round_floats(ctype, v) for v in value]
+    if ctype == 'float' and isinstance(value, (int, float)):
+        return as_float32(value)
+    return value
+
+
+def without_nan(value):
+    '''YAML can write "not a number" and infinity, JSON writes null for them'''
+    if isinstance(value, dict):
+        return {key: without_nan(v) for key, v in value.items()}
+    if isinstance(value, list):
+        return [without_nan(v) for v in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def check_text(cls, values, block, fail):
+    '''one message in the three text forms, against the values that were sent'''
+    parts = block.split('\n', 2)
+    if len(parts) != 3:
+        return fail(cls.msgname, 'no text for the message')
+    numbers_line, names_line, yaml_text = parts
+    lengths = array_lengths_by_name(cls)
+    expected = {name: round_floats(ctype, json_of_value(ctype, length, value))
+                for name, ctype, length, value in zip(cls.fieldnames, cls.fieldtypes, lengths, values)}
+    try:
+        numbers = json.loads(numbers_line)
+        names = json.loads(names_line)
+    except ValueError as error:
+        return fail(cls.msgname, 'not valid JSON: %s\n  %s' % (error, numbers_line))
+    if list(numbers) != [cls.msgname] or list(numbers[cls.msgname]) != list(cls.fieldnames):
+        return fail(cls.msgname, 'JSON has other names, or another order, than the message\n  %s' % numbers_line)
+    seen = {name: round_floats(ctype, numbers[cls.msgname][name]) for name, ctype in zip(cls.fieldnames, cls.fieldtypes)}
+    if seen != expected:
+        return fail(cls.msgname, 'JSON holds other values\n  sent: %s\n  JSON: %s' % (expected, numbers_line))
+    if list(names) != [cls.msgname] or list(names[cls.msgname]) != list(cls.fieldnames):
+        return fail(cls.msgname, 'JSON with names has other fields\n  %s' % names_line)
+    for name, value in names[cls.msgname].items():
+        # only a field that is one integer can change: to a name, or to a list of the names of bits
+        number = numbers[cls.msgname][name]
+        if value != number and not (isinstance(number, int) and isinstance(value, (str, list))):
+            return fail(cls.msgname, 'field %s differs between the two JSON forms\n  %s\n  %s' % (
+                name, numbers_line, names_line))
+    if yaml is not None:
+        try:
+            loaded = yaml.load(yaml_text, Loader=YamlLoader)
+        except yaml.YAMLError as error:
+            return fail(cls.msgname, 'not valid YAML: %s\n%s' % (error, yaml_text))
+        if without_nan(loaded) != [names]:
+            return fail(cls.msgname, 'YAML reads as other data than the JSON\n  JSON: %s\n  YAML: %s' % (names, loaded))
+    return None
 
 
 def main():
@@ -133,18 +223,28 @@ def main():
             sender.seq = rng.randint(0, 255)
             frame = cls(*values).pack(sender)
             sent.append((frame.hex(), '%d %d %d %s' % (sender.seq, sender.srcSystem, sender.srcComponent,
-                                                      text_of(cls, values))))
-    echoed = subprocess.run([tool, 'echo'], check=True, capture_output=True, text=True,
-                            input=''.join(frame_hex + '\n' for frame_hex, _ in sent)).stdout.splitlines()
+                                                      text_of(cls, values)), cls, values))
+    frames = ''.join(frame_hex + '\n' for frame_hex, _, _, _ in sent)
+    echoed = subprocess.run([tool, 'echo'], check=True, capture_output=True, text=True, input=frames).stdout.splitlines()
     if len(echoed) != len(sent):
         fail('echo', '%d frames sent, %d lines back' % (len(sent), len(echoed)))
-    for (frame_hex, expected), seen in zip(sent, echoed):
+    for (frame_hex, expected, _, _), seen in zip(sent, echoed):
         if seen != expected:
             fail(expected.split(' ')[3], 'C++ decoded other values from %s\n  Python: %s\n  C++:    %s' % (
                 frame_hex, expected, seen))
 
+    # 3. The same messages as text. Read as bytes: the output must be valid UTF-8 as it is.
+    written = subprocess.run([tool, 'text'], check=True, capture_output=True, input=frames.encode('ascii')).stdout
+    blocks = written.decode('utf-8').split('\n\n')[:-1]
+    if len(blocks) != len(sent):
+        fail('text', '%d frames sent, %d messages back' % (len(sent), len(blocks)))
+    for (_, _, cls, values), block in zip(sent, blocks):
+        check_text(cls, values, block, fail)
+
     print('pymavlink: %d message types; %d frames C++ to Python and back, %d frames Python to C++; %d failures' % (
         len(dialect.mavlink_map), len(emitted), len(sent), failures))
+    print('text: %d messages as JSON against the values sent, %s; %d failures in all' % (
+        len(blocks), 'as YAML against the JSON' if yaml is not None else 'YAML not checked (no PyYAML)', failures))
     return 1 if failures else 0
 
 

@@ -3,6 +3,8 @@
 //   interop_py emit <count>   random messages of every type in the dialect, `count` of each:
 //                             one line "<frame hex> <sequence> <system> <component> <text>"
 //   interop_py echo           reads frames as hex lines, prints "<sequence> <system> <component> <text>"
+//   interop_py text           reads frames as hex lines, prints each message as JSON with numbers
+//                             for enums, as JSON with names, as YAML, and then an empty line
 //
 // <text> is the message spelt out field by field in XML order, "NAME field=value ...":
 // integers and enums in decimal, float as f + its 32 bits in hex, double as d + 64 bits,
@@ -23,6 +25,8 @@
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
 #include "mav/parser.hpp"
+#include "mav/text.hpp"
+#include "mav/visit.hpp"
 
 namespace {
 
@@ -186,15 +190,24 @@ bool print_decoded(mav::FrameView frame, std::string& out) {
   return false;
 }
 
+struct Frame {
+  std::array<std::byte, mav::max_frame_size> bytes{};
+  std::size_t size = 0;
+};
+
+Frame from_hex(const std::string& line) {
+  Frame frame;
+  for (; 2 * frame.size + 1 < line.size() && frame.size < frame.bytes.size(); ++frame.size) {
+    frame.bytes[frame.size] = static_cast<std::byte>(std::stoi(line.substr(2 * frame.size, 2), nullptr, 16));
+  }
+  return frame;
+}
+
 int echo() {
   constexpr mav::Table table{mavlink::common::entries()};
   std::string line;
   while (std::getline(std::cin, line)) {
-    std::array<std::byte, mav::max_frame_size> bytes{};
-    std::size_t size = 0;
-    for (; 2 * size + 1 < line.size() && size < bytes.size(); ++size) {
-      bytes[size] = static_cast<std::byte>(std::stoi(line.substr(2 * size, 2), nullptr, 16));
-    }
+    const auto [bytes, size] = from_hex(line);
     // Through the parser, as bytes from a link would go.
     mav::Parser parser{table};
     std::string text = "NOTHING";
@@ -208,6 +221,28 @@ int echo() {
       }
     });
     std::printf("%s\n", text.c_str());
+  }
+  return 0;
+}
+
+// The text forms (mav/text.hpp), by way of the run-time dispatch (mav/visit.hpp).
+int text() {
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    const auto [bytes, size] = from_hex(line);
+    std::string out;
+    const auto sink = [&](std::string_view piece) { out += piece; };
+    const auto frame = mav::FrameView::from(std::span<const std::byte>(bytes).first(size));
+    if (!frame || !mav::visit<^^mavlink::common>(*frame, [&](const auto& msg) {
+          mav::to_json(msg, sink, {.enum_names = false});
+          out += '\n';
+          mav::to_json(msg, sink);
+          out += '\n';
+          mav::to_yaml(msg, sink);
+        })) {
+      out = "NOTHING\n\n";
+    }
+    std::printf("%s\n", out.c_str());
   }
   return 0;
 }
@@ -226,6 +261,9 @@ int main(int argc, char** argv) {
   if (argc == 2 && std::strcmp(argv[1], "echo") == 0) {
     return echo();
   }
-  std::fprintf(stderr, "usage: interop_py emit <count> | interop_py echo\n");
+  if (argc == 2 && std::strcmp(argv[1], "text") == 0) {
+    return text();
+  }
+  std::fprintf(stderr, "usage: interop_py emit <count> | interop_py echo | interop_py text\n");
   return 2;
 }
