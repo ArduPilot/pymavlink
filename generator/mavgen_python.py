@@ -1161,6 +1161,7 @@ class MAVLink(object):
         if mapkey not in mavlink_map:
             sig_ok = self._verify_signature(msgbuf, signature_len, srcSystem, srcComponent, msgId)
             unknown_msg = MAVLink_unknown(msgId, msgbuf)
+            unknown_msg._header = MAVLink_header(MAVLINK_MSG_ID_UNKNOWN, incompat_flags, compat_flags, mlen, seq, srcSystem, srcComponent, target_system or 0)
             unknown_msg._signed = sig_ok
             if unknown_msg._signed:
                 unknown_msg._link_id = msgbuf[-13]

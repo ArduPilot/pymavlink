@@ -198,3 +198,37 @@ def test_unknown_message_unsigned_allowed_without_signing(mav):
     assert isinstance(msg, mav.MAVLink_unknown)
     assert msg.get_type() == f"UNKNOWN_{UNKNOWN_MSG_ID}"
     assert msg.get_signed() is False
+
+
+def test_unknown_message_preserves_header(mav):
+    rx = receiver(mav, permissive=False)
+    pkt = unknown_packet(
+        mav,
+        timestamp=BASE_TIMESTAMP + 1,
+        signed=True,
+        src_system=42,
+        src_component=7,
+    )
+    msg = rx.parse_char(pkt)
+    assert isinstance(msg, mav.MAVLink_unknown)
+    assert msg.get_msgId() == mav.MAVLINK_MSG_ID_UNKNOWN
+    assert msg.get_srcSystem() == 42
+    assert msg.get_srcComponent() == 7
+    assert msg.get_seq() == 1
+    assert msg.get_header().mlen == 4
+    assert msg.get_header().incompat_flags == mav.MAVLINK_IFLAG_SIGNED
+    assert msg.get_signed() is True
+    assert msg.get_link_id() == STREAM_KEY[0]
+
+    rx_unsigned = mav.MAVLink(None)
+    unsigned_msg = rx_unsigned.parse_char(
+        unknown_packet(mav, signed=False, src_system=12, src_component=3)
+    )
+    assert isinstance(unsigned_msg, mav.MAVLink_unknown)
+    assert unsigned_msg.get_msgId() == mav.MAVLINK_MSG_ID_UNKNOWN
+    assert unsigned_msg.get_srcSystem() == 12
+    assert unsigned_msg.get_srcComponent() == 3
+    assert unsigned_msg.get_seq() == 1
+    assert unsigned_msg.get_header().mlen == 4
+    assert unsigned_msg.get_header().incompat_flags == 0
+    assert unsigned_msg.get_signed() is False
