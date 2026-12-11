@@ -976,23 +976,18 @@ MAVLINK_HELPER uint8_t mavlink_frame_char_buffer(mavlink_message_t* rxmsg,
 
 		if (rxmsg->incompat_flags & MAVLINK_IFLAG_SIGNED) {
 			if (status->msg_received == MAVLINK_FRAMING_BAD_CRC) {
-			    // If the CRC is already wrong, don't overwrite msg_received,
-			    // otherwise we can end up with garbage flagged as valid.
 			    status->parse_state = MAVLINK_PARSE_STATE_SIGNATURE_WAIT_BAD_CRC;
 			} else {
 			    status->parse_state = MAVLINK_PARSE_STATE_SIGNATURE_WAIT;
-			    status->msg_received = MAVLINK_FRAMING_INCOMPLETE;
 			}
+			status->msg_received = MAVLINK_FRAMING_INCOMPLETE;
 			status->signature_wait = MAVLINK_SIGNATURE_BLOCK_LEN;
 		} else {
 			if (status->signing &&
 			   	(status->signing->accept_unsigned_callback == NULL ||
 			   	 !status->signing->accept_unsigned_callback(status, rxmsg->msgid))) {
 
-				// If the CRC is already wrong, don't overwrite msg_received.
-				if (status->msg_received != MAVLINK_FRAMING_BAD_CRC) {
-					status->msg_received = MAVLINK_FRAMING_BAD_SIGNATURE;
-				}
+				status->msg_received = MAVLINK_FRAMING_BAD_SIGNATURE;
 			}
 			status->parse_state = MAVLINK_PARSE_STATE_IDLE;
 			if (r_message != NULL) {
@@ -1018,7 +1013,8 @@ MAVLINK_HELPER uint8_t mavlink_frame_char_buffer(mavlink_message_t* rxmsg,
 				sig_ok = true;
 			}
 			if (status->parse_state == MAVLINK_PARSE_STATE_SIGNATURE_WAIT_BAD_CRC) {
-			    status->msg_received = MAVLINK_FRAMING_BAD_CRC;
+			    status->msg_received = sig_ok ? MAVLINK_FRAMING_BAD_CRC :
+							    MAVLINK_FRAMING_BAD_SIGNATURE;
 			} else if (sig_ok) {
 			    status->msg_received = MAVLINK_FRAMING_OK;
 			} else {
