@@ -11,9 +11,9 @@
 #include <span>
 #include <type_traits>
 
+#include "address.hpp"
 #include "crc.hpp"
 #include "frame.hpp"
-#include "address.hpp"
 #include "reflect.hpp"
 #include "signing.hpp"
 #include "types.hpp"
@@ -31,9 +31,18 @@ concept Scalar = std::is_arithmetic_v<T> || std::is_enum_v<T>;
 
 template <std::size_t Size>
 struct uint_of_size;
-template <> struct uint_of_size<2> { using type = std::uint16_t; };
-template <> struct uint_of_size<4> { using type = std::uint32_t; };
-template <> struct uint_of_size<8> { using type = std::uint64_t; };
+template <>
+struct uint_of_size<2> {
+  using type = std::uint16_t;
+};
+template <>
+struct uint_of_size<4> {
+  using type = std::uint32_t;
+};
+template <>
+struct uint_of_size<8> {
+  using type = std::uint64_t;
+};
 
 // Converts a field between host and wire byte order; the same operation in both directions.
 template <Scalar T>
@@ -118,11 +127,9 @@ constexpr void encode_payload(const M& msg, std::byte* out) {
   }
 }
 
-
 // The buffer size that is always enough for encode() of M, signed or not.
 template <Message M>
-inline constexpr std::size_t max_encoded_size =
-    max_header_size + message_info<M>.max_len + crc_size + signature_size;
+inline constexpr std::size_t max_encoded_size = max_header_size + message_info<M>.max_len + crc_size + signature_size;
 
 namespace detail {
 
@@ -135,8 +142,9 @@ constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target, bool
 // it exists once (hence noinline: at -O2 the compiler would copy it into every message's
 // encoder). Expects the untrimmed payload already in place after the header. Signs the frame
 // if `signing` is given. Returns the frame size.
-[[gnu::noinline]] constexpr std::size_t finish_frame(std::span<std::byte> out, std::uint8_t incompat, const message& info, Address from,
-                                   std::uint8_t sequence, SystemId target, SigningLink* signing) {
+[[gnu::noinline]] constexpr std::size_t finish_frame(std::span<std::byte> out, std::uint8_t incompat,
+                                                     const message& info, Address from, std::uint8_t sequence,
+                                                     SystemId target, SigningLink* signing) {
   const HeaderLayout at = header_layout(incompat);
   // Trailing zero bytes are not sent, but at least one payload byte is.
   std::size_t size = info.max_len;
@@ -204,8 +212,8 @@ constexpr std::size_t encode(const M& msg, Address from, std::uint8_t sequence, 
 // The same, but addressed to `to` whatever the target fields of `msg` hold. `msg` is neither
 // changed nor copied.
 template <Targeted M>
-constexpr std::size_t encode_to(Address to, const M& msg, Address from, std::uint8_t sequence,
-                                std::span<std::byte> out, SigningLink* signing = nullptr) {
+constexpr std::size_t encode_to(Address to, const M& msg, Address from, std::uint8_t sequence, std::span<std::byte> out,
+                                SigningLink* signing = nullptr) {
   const std::uint8_t incompat = detail::incompat_flags_for(from.system, to.system, signing != nullptr);
   const std::size_t header_size = header_layout(incompat).payload;
   if (out.size() < header_size + message_info<M>.max_len + crc_size + (signing ? signature_size : 0)) {

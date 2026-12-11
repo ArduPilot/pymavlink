@@ -33,8 +33,7 @@ consteval Entry entry_of(std::meta::info type) {
   entry.crc_extra = info.crc_extra;
   entry.min_len = info.min_len;
   entry.max_len = info.max_len;
-  for (std::meta::info field :
-       std::meta::nonstatic_data_members_of(type, std::meta::access_context::unchecked())) {
+  for (std::meta::info field : std::meta::nonstatic_data_members_of(type, std::meta::access_context::unchecked())) {
     if (has_annotation<target_system_t>(field)) {
       entry.has_target_system = true;
       entry.target_system_offset = annotation<wire>(field).offset;

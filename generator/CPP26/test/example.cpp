@@ -5,10 +5,10 @@
 #include <cstdio>
 #include <span>
 
-#include "common.hpp"       // generated: enums, message structs, MAVLINK_HAS_... macros
-#include "mav/codec.hpp"    // encode, decode, Sender
-#include "mav/features.hpp" // questions by name
-#include "mav/parser.hpp"   // Parser, Receiver
+#include "common.hpp"        // generated: enums, message structs, MAVLINK_HAS_... macros
+#include "mav/codec.hpp"     // encode, decode, Sender
+#include "mav/features.hpp"  // questions by name
+#include "mav/parser.hpp"    // Parser, Receiver
 #include "mav/router.hpp"
 
 using namespace mavlink::common;
@@ -51,8 +51,11 @@ int main() {
                     set.param_value);
 
         // The reply goes back to whoever asked.
-        PARAM_VALUE reply{.param_id = set.param_id, .param_value = set.param_value, .param_type = set.param_type,
-                          .param_count = 1, .param_index = 0};
+        PARAM_VALUE reply{.param_id = set.param_id,
+                          .param_value = set.param_value,
+                          .param_type = set.param_type,
+                          .param_count = 1,
+                          .param_index = 0};
         std::array<std::byte, mav::max_frame_size> out{};
         const std::size_t reply_size = vehicle.encode(reply, out);
         std::printf("  reply PARAM_VALUE: %zu bytes, signed\n", reply_size);
@@ -74,8 +77,8 @@ int main() {
   });
 
   // --- Code that must build against older and newer message definitions. ---
-  std::printf("TIMESYNC has target_system: %d; MAV_TYPE has SPACESHIP: %d\n",
-              mav::has_field<TIMESYNC, "target_system">, mav::has_enumerator<MAV_TYPE, "SPACESHIP">);
+  std::printf("TIMESYNC has target_system: %d; MAV_TYPE has SPACESHIP: %d\n", mav::has_field<TIMESYNC, "target_system">,
+              mav::has_enumerator<MAV_TYPE, "SPACESHIP">);
   TIMESYNC sync{};
   mav::set<"target_system">(sync, 70000);  // compiles also where the field does not exist
 #if defined(MAVLINK_HAS_TIMESYNC_target_system)

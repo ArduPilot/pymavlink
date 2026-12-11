@@ -10,14 +10,14 @@
 //  - every frame the C parser accepts must be among ours, with the same exception.
 // The C parser may miss frames that follow garbage (it skips the claimed length of a false
 // start); how many is printed for information.
+#include <common/mavlink.h>
+
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <span>
 #include <string>
 #include <vector>
-
-#include <common/mavlink.h>
 
 #include "common_sample.hpp"
 #include "mav/entry.hpp"
@@ -49,15 +49,23 @@ Bytes random_frame(Random& r) {
     c = static_cast<char>(r.below(4) == 0 ? 0 : r.next());
   }
   switch (r.below(5)) {
-    case 0: mavlink_msg_heartbeat_pack(sys, comp, &m, r.next(), r.next(), r.next(), r.next(), r.next()); break;
-    case 1: mavlink_msg_timesync_pack(sys, comp, &m, r.next(), r.below(2) ? 0 : r.next(), r.id(), r.next()); break;
-    case 2: mavlink_msg_param_set_pack(sys, comp, &m, r.id(), r.next(), text, 1.5f, r.next()); break;
+    case 0:
+      mavlink_msg_heartbeat_pack(sys, comp, &m, r.next(), r.next(), r.next(), r.next(), r.next());
+      break;
+    case 1:
+      mavlink_msg_timesync_pack(sys, comp, &m, r.next(), r.below(2) ? 0 : r.next(), r.id(), r.next());
+      break;
+    case 2:
+      mavlink_msg_param_set_pack(sys, comp, &m, r.id(), r.next(), text, 1.5f, r.next());
+      break;
     case 3: {
       const float q[4] = {0, 0, r.below(2) ? 0.0f : 1.0f, 0};
       mavlink_msg_attitude_quaternion_pack(sys, comp, &m, r.next(), 1, 0, 0, 0, 0.1f, 0.2f, 0.3f, q);
       break;
     }
-    default: mavlink_msg_statustext_pack(sys, comp, &m, r.next(), text, r.next(), r.next()); break;
+    default:
+      mavlink_msg_statustext_pack(sys, comp, &m, r.next(), text, r.next(), r.next());
+      break;
   }
   Bytes bytes(MAVLINK_MAX_PACKET_LEN);
   bytes.resize(mavlink_msg_to_send_buffer(bytes.data(), &m));
@@ -88,15 +96,19 @@ Stream random_stream(Random& r) {
     }
     Bytes frame = random_frame(r);
     switch (r.below(10)) {
-      case 0: frame[r.below(frame.size())] ^= static_cast<std::uint8_t>(1 + r.below(255)); break;  // damaged
-      case 1:  // cut short
+      case 0:
+        frame[r.below(frame.size())] ^= static_cast<std::uint8_t>(1 + r.below(255));
+        break;  // damaged
+      case 1:   // cut short
         frame.resize(r.below(frame.size()));
         // Followed by a byte that is not a start byte. Otherwise a frame cut by one byte whose
         // last CRC byte is 0xfd is completed by the next frame's start byte, and that next
         // frame, though undamaged, is rightly not found.
         frame.push_back(0);
         break;
-      default: s.intact.push_back({s.bytes.size(), frame.size()}); break;
+      default:
+        s.intact.push_back({s.bytes.size(), frame.size()});
+        break;
     }
     s.bytes.insert(s.bytes.end(), frame.begin(), frame.end());
   }
@@ -236,8 +248,9 @@ int main() {
     found += static_cast<long>(whole.size());
     found_by_c += static_cast<long>(c.size());
   }
-  std::printf("%ld undamaged frames sent, %ld of them overlapped by a chance frame; found: ours %ld, C parser %ld; "
-              "%d failures\n",
-              intact, overlapped, found, found_by_c, failures);
+  std::printf(
+      "%ld undamaged frames sent, %ld of them overlapped by a chance frame; found: ours %ld, C parser %ld; "
+      "%d failures\n",
+      intact, overlapped, found, found_by_c, failures);
   return failures != 0;
 }

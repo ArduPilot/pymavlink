@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <string_view>
 #include <utility>
 
 #include "common_sample.hpp"
@@ -13,7 +14,6 @@
 #include "mav/router.hpp"
 #include "mav/sha256.hpp"
 #include "mav/signing.hpp"
-#include <string_view>
 
 namespace {
 
@@ -84,26 +84,27 @@ constexpr bool encodes_to(const M& msg, const std::array<unsigned char, N>& expe
   }
   return true;
 }
-static_assert(encodes_to(heartbeat, std::to_array<unsigned char>({
-    0xfd, 0x09, 0x00, 0x00, 0x07, 0x01, 0x01, 0x00, 0x00, 0x00, 0x04, 0x03, 0x02, 0x01, 0x02, 0x0c,
-    0x80, 0x04, 0x03, 0xba, 0xd0})));
+static_assert(encodes_to(heartbeat,
+                         std::to_array<unsigned char>({0xfd, 0x09, 0x00, 0x00, 0x07, 0x01, 0x01, 0x00, 0x00, 0x00, 0x04,
+                                                       0x03, 0x02, 0x01, 0x02, 0x0c, 0x80, 0x04, 0x03, 0xba, 0xd0})));
 static_assert(encodes_to(
     ATTITUDE_QUATERNION{.time_boot_ms = 0x0a0b0c0d, .q1 = 1.0f, .q4 = -0.5f, .repr_offset_q = {0, 0, 0, 2.5f}},
-    std::to_array<unsigned char>({
-        0xfd, 0x30, 0x00, 0x00, 0x07, 0x01, 0x01, 0x1f, 0x00, 0x00, 0x0d, 0x0c, 0x0b, 0x0a, 0x00, 0x00,
-        0x80, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x40, 0x18, 0x87})));
-static_assert(encodes_to(
-    TIMESYNC{.tc1 = -2, .ts1 = 0x0102030405060708, .target_system = 100000, .target_component = 9},
-    std::to_array<unsigned char>({
-        0xfd, 0x12, 0x04, 0x00, 0x07, 0x01, 0x01, 0x6f, 0x00, 0x00, 0xa0, 0x86, 0x01, 0x00, 0xfe, 0xff,
-        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0xff, 0x09,
-        0xb0, 0x32})));
+    std::to_array<unsigned char>({0xfd, 0x30, 0x00, 0x00, 0x07, 0x01, 0x01, 0x1f, 0x00, 0x00, 0x0d, 0x0c,
+                                  0x0b, 0x0a, 0x00, 0x00, 0x80, 0x3f, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0x00, 0x00, 0x00, 0xbf, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                  0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x20, 0x40, 0x18, 0x87})));
+static_assert(encodes_to(TIMESYNC{.tc1 = -2, .ts1 = 0x0102030405060708, .target_system = 100000, .target_component = 9},
+                         std::to_array<unsigned char>({0xfd, 0x12, 0x04, 0x00, 0x07, 0x01, 0x01, 0x6f, 0x00,
+                                                       0x00, 0xa0, 0x86, 0x01, 0x00, 0xfe, 0xff, 0xff, 0xff,
+                                                       0xff, 0xff, 0xff, 0xff, 0x08, 0x07, 0x06, 0x05, 0x04,
+                                                       0x03, 0x02, 0x01, 0xff, 0x09, 0xb0, 0x32})));
 
 // Zero truncation on encode: trailing zeros go, one byte always stays.
-static_assert(encode(TIMESYNC{.tc1 = 1, .ts1 = 2, .target_system = 0, .target_component = 0}).frame().payload_size() == 9);
-static_assert(encode(TIMESYNC{.tc1 = 1, .ts1 = 2, .target_system = 5, .target_component = 0}).frame().payload_size() == 17);
+static_assert(encode(TIMESYNC{.tc1 = 1, .ts1 = 2, .target_system = 0, .target_component = 0}).frame().payload_size() ==
+              9);
+static_assert(encode(TIMESYNC{.tc1 = 1, .ts1 = 2, .target_system = 5, .target_component = 0}).frame().payload_size() ==
+              17);
 static_assert(encode(TIMESYNC{}).frame().payload_size() == 1);
 static_assert(round_trips(TIMESYNC{}));
 static_assert(round_trips(TIMESYNC{.tc1 = -1, .ts1 = 0x0102030405060708, .target_system = 5, .target_component = 6}));
@@ -133,18 +134,20 @@ static_assert(status_text().text.view() == "hello");
 
 constexpr bool string_setters() {
   mav::chars<4> s{};
-  bool ok = s.set("abcd") && s.view() == "abcd";        // exactly N: no terminator
-  ok = ok && !s.set("abcde") && s.view() == "abcd";     // cut
-  ok = ok && !s.set_z("abcd") && s.view() == "abc";     // always terminated: N-1
+  bool ok = s.set("abcd") && s.view() == "abcd";                    // exactly N: no terminator
+  ok = ok && !s.set("abcde") && s.view() == "abcd";                 // cut
+  ok = ok && !s.set_z("abcd") && s.view() == "abc";                 // always terminated: N-1
   ok = ok && s.set("a") && s.data[1] == '\0' && s.data[3] == '\0';  // tail zero-filled
   return ok;
 }
 static_assert(string_setters());
 
 // Arrays, floats and a target that fits one byte.
-static_assert(round_trips(ATTITUDE_QUATERNION{.time_boot_ms = 5, .q1 = 1.0f, .q4 = -0.5f, .repr_offset_q = {0, 0, 0, 2.5f}}));
+static_assert(round_trips(ATTITUDE_QUATERNION{
+    .time_boot_ms = 5, .q1 = 1.0f, .q4 = -0.5f, .repr_offset_q = {0, 0, 0, 2.5f}}));
 constexpr PARAM_SET param_set() {
-  PARAM_SET msg{.target_system = 255, .target_component = 1, .param_value = 3.25f, .param_type = MAV_PARAM_TYPE::REAL32};
+  PARAM_SET msg{
+      .target_system = 255, .target_component = 1, .param_value = 3.25f, .param_type = MAV_PARAM_TYPE::REAL32};
   msg.param_id.set("SIXTEEN_CHARS_ID");
   return msg;
 }
@@ -176,7 +179,8 @@ static_assert(entries[0].id == mav::id_of<HEARTBEAT> && entries[1].id == mav::id
               entries[2].id == mav::id_of<ATTITUDE_QUATERNION> && entries[3].id == mav::id_of<TIMESYNC> &&
               entries[4].id == mav::id_of<STATUSTEXT>);
 static_assert(mav::id_of<STATUSTEXT> == mav::MessageId{253});
-static_assert(mav::entries_of<STATUSTEXT, HEARTBEAT>[0].id == mav::id_of<HEARTBEAT>);  // sorted, whatever the order given
+static_assert(mav::entries_of<STATUSTEXT, HEARTBEAT>[0].id ==
+              mav::id_of<HEARTBEAT>);  // sorted, whatever the order given
 static_assert(!mav::entry_of<HEARTBEAT>.has_target_system);
 static_assert(mav::entry_of<TIMESYNC>.has_target_system && mav::entry_of<TIMESYNC>.target_system_offset == 16);
 static_assert(mav::entry_of<TIMESYNC>.has_target_component && mav::entry_of<TIMESYNC>.target_component_offset == 17);
@@ -403,7 +407,8 @@ constexpr bool receiver_checks_signatures() {
 
   // Without a key nothing is checked.
   mav::Receiver<> open{small};
-  open.feed(std::span<const std::byte>(first.bytes).first(first.size), [&](const mav::Received& r) { last = r.signature; });
+  open.feed(std::span<const std::byte>(first.bytes).first(first.size),
+            [&](const mav::Received& r) { last = r.signature; });
   return ok && last == not_checked;
 }
 static_assert(receiver_checks_signatures());
@@ -496,7 +501,8 @@ constexpr bool sender_sends() {
   mav::SigningLink signing{test_key(), 3, 1000};
   mav::Sender signer{{1, 1}, &signing};
   size = signer.encode(heartbeat, out);
-  return ok && mav::FrameView::from(std::span<const std::byte>(out).first(size))->is_signed() && signing.timestamp == 1001;
+  return ok && mav::FrameView::from(std::span<const std::byte>(out).first(size))->is_signed() &&
+         signing.timestamp == 1001;
 }
 static_assert(sender_sends());
 
@@ -509,7 +515,8 @@ static_assert(mav::target_of(encode(wide_target).frame(), table.find(mav::id_of<
 static_assert(mav::target_of(encode(wide_target).frame(), nullptr) == mav::Address{100000, 0});
 static_assert(mav::target_of(encode(param_set()).frame(), nullptr) == mav::Address{0, 0});
 // Target fields that were trimmed away read as zero.
-static_assert(mav::target_of(encode(TIMESYNC{.tc1 = 1}).frame(), table.find(mav::id_of<TIMESYNC>)) == mav::Address{0, 0});
+static_assert(mav::target_of(encode(TIMESYNC{.tc1 = 1}).frame(), table.find(mav::id_of<TIMESYNC>)) ==
+              mav::Address{0, 0});
 
 constexpr bool router_routes() {
   constexpr mav::LinkMask a = 1, b = 2, c = 4;
@@ -518,16 +525,17 @@ constexpr bool router_routes() {
   ok = ok && router.route(mav::Address{7, 1}, 0) == 0;       // never heard: nowhere
 
   ok = ok && router.learn({7, 1}, 1) && router.learn({7, 2}, 2) && router.learn({70000, 1}, 2);
-  ok = ok && router.route(mav::Address{7, 1}, 0) == b;        // the component
+  ok = ok && router.route(mav::Address{7, 1}, 0) == b;  // the component
   ok = ok && router.route(mav::Address{7, 2}, 0) == c;
   ok = ok && router.route(mav::Address{7, 0}, 0) == (b | c);  // the whole system
   ok = ok && router.route(mav::Address{7, 9}, 0) == (b | c);  // unknown component: its system
   ok = ok && router.route(mav::Address{70000, 1}, 0) == c;
-  ok = ok && router.route(mav::Address{7, 1}, 1) == 0;        // not back where it came from
+  ok = ok && router.route(mav::Address{7, 1}, 1) == 0;  // not back where it came from
   ok = ok && router.route(mav::Address{7, 0}, 1) == c;
 
   // A whole frame: the sender is learned, the target looked up.
-  ok = ok && router.route(encode(param_set(), {9, 9}).frame(), table.find(mav::id_of<PARAM_SET>), 0) == 0;  // to 255: unknown
+  ok = ok &&
+       router.route(encode(param_set(), {9, 9}).frame(), table.find(mav::id_of<PARAM_SET>), 0) == 0;  // to 255: unknown
   ok = ok && router.route(mav::Address{9, 9}, 1) == a;
   router.set_links(a | b);
   ok = ok && router.route(mav::Address{0, 0}, 0) == b && router.route(mav::Address{7, 0}, 0) == b;  // link c is gone

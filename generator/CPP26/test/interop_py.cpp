@@ -127,9 +127,12 @@ void fill(Random& r, std::array<T, N>& value) {
 
 std::uint32_t random_system(Random& r) {
   switch (r.below(4)) {
-    case 0: return 0;
-    case 1: return static_cast<std::uint32_t>(r.next());  // wide
-    default: return 1 + r.below(255);
+    case 0:
+      return 0;
+    case 1:
+      return static_cast<std::uint32_t>(r.next());  // wide
+    default:
+      return 1 + r.below(255);
   }
 }
 
@@ -159,8 +162,8 @@ void emit(Random& r, int count) {
       const std::uint8_t sequence = static_cast<std::uint8_t>(r.next());
       std::array<std::byte, mav::max_frame_size> frame{};
       const std::size_t size = mav::encode(msg, from, sequence, frame);
-      std::printf("%s %u %u %u %s\n", hex(std::span(frame).first(size)).c_str(), sequence, from.system,
-                  from.component, text_of(msg).c_str());
+      std::printf("%s %u %u %u %s\n", hex(std::span(frame).first(size)).c_str(), sequence, from.system, from.component,
+                  text_of(msg).c_str());
     }
   }
 }
@@ -197,10 +200,9 @@ int echo() {
     std::string text = "NOTHING";
     parser.feed(std::span<const std::byte>(bytes).first(size), [&](const mav::Received& received) {
       std::string fields;
-      if (received.crc == mav::CrcStatus::good &&
-          (print_decoded<^^mavlink::minimal>(received.frame, fields) ||
-           print_decoded<^^mavlink::standard>(received.frame, fields) ||
-           print_decoded<^^mavlink::common>(received.frame, fields))) {
+      if (received.crc == mav::CrcStatus::good && (print_decoded<^^mavlink::minimal>(received.frame, fields) ||
+                                                   print_decoded<^^mavlink::standard>(received.frame, fields) ||
+                                                   print_decoded<^^mavlink::common>(received.frame, fields))) {
         text = std::to_string(received.frame.sequence()) + ' ' + std::to_string(received.frame.system_id()) + ' ' +
                std::to_string(received.frame.component_id()) + ' ' + fields;
       }

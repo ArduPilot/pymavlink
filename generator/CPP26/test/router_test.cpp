@@ -2,6 +2,8 @@
 //  1. Its address table against a plain model (a std::map), under random learning, ticking
 //     and look-ups. This is what exercises removal from the hash table.
 //  2. A throughput figure: frames parsed, CRC-checked and routed per second, in memory.
+#include "mav/router.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <chrono>
@@ -15,7 +17,6 @@
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
 #include "mav/parser.hpp"
-#include "mav/router.hpp"
 
 namespace {
 
@@ -86,7 +87,11 @@ int test_table() {
       model.tick();
     }
     switch (r.below(16)) {
-      case 1: case 2: case 3: case 4: case 5: {
+      case 1:
+      case 2:
+      case 3:
+      case 4:
+      case 5: {
         mav::Address a = address();
         a.component = static_cast<std::uint8_t>(1 + a.component);  // a sender has a component
         const unsigned link = r.below(6);
@@ -100,8 +105,8 @@ int test_table() {
         const mav::Address target = r.below(8) == 0 ? mav::Address{0, 0} : address();
         const unsigned from = r.below(6);
         if (router.route(target, from) != model.route(target, from) && ++failures <= 10) {
-          std::printf("FAIL step %d: route to (%u, %u) is %#x, model says %#x\n", step, target.system,
-                      target.component, router.route(target, from), model.route(target, from));
+          std::printf("FAIL step %d: route to (%u, %u) is %#x, model says %#x\n", step, target.system, target.component,
+                      router.route(target, from), model.route(target, from));
         }
         break;
       }
@@ -128,10 +133,18 @@ void measure() {
     const std::uint8_t seq = static_cast<std::uint8_t>(sent);
     std::size_t n = 0;
     switch (r.below(8)) {
-      case 0: n = mav::encode(HEARTBEAT{.type = MAV_TYPE::QUADROTOR, .custom_mode = r.below(9), .mavlink_version = 3}, from, seq, frame); break;
-      case 1: n = mav::encode(TIMESYNC{.tc1 = 1, .ts1 = static_cast<std::int64_t>(r.next()), .target_system = to, .target_component = 1}, from, seq, frame); break;
+      case 0:
+        n = mav::encode(HEARTBEAT{.type = MAV_TYPE::QUADROTOR, .custom_mode = r.below(9), .mavlink_version = 3}, from,
+                        seq, frame);
+        break;
+      case 1:
+        n = mav::encode(
+            TIMESYNC{.tc1 = 1, .ts1 = static_cast<std::int64_t>(r.next()), .target_system = to, .target_component = 1},
+            from, seq, frame);
+        break;
       case 2: {
-        PARAM_SET m{.target_system = to, .target_component = 1, .param_value = 1.5f, .param_type = MAV_PARAM_TYPE::REAL32};
+        PARAM_SET m{
+            .target_system = to, .target_component = 1, .param_value = 1.5f, .param_type = MAV_PARAM_TYPE::REAL32};
         m.param_id.set("SOME_PARAM");
         n = mav::encode(m, from, seq, frame);
         break;
@@ -142,7 +155,17 @@ void measure() {
         n = mav::encode(m, from, seq, frame);
         break;
       }
-      default: n = mav::encode(ATTITUDE_QUATERNION{.time_boot_ms = static_cast<std::uint32_t>(sent), .q1 = 1, .q2 = 0.5f, .q3 = 0.25f, .q4 = 0.125f, .rollspeed = 0.1f, .pitchspeed = 0.2f, .yawspeed = 0.3f}, from, seq, frame); break;
+      default:
+        n = mav::encode(ATTITUDE_QUATERNION{.time_boot_ms = static_cast<std::uint32_t>(sent),
+                                            .q1 = 1,
+                                            .q2 = 0.5f,
+                                            .q3 = 0.25f,
+                                            .q4 = 0.125f,
+                                            .rollspeed = 0.1f,
+                                            .pitchspeed = 0.2f,
+                                            .yawspeed = 0.3f},
+                        from, seq, frame);
+        break;
     }
     stream.insert(stream.end(), frame.begin(), frame.begin() + n);
     ++sent;
@@ -157,11 +180,12 @@ void measure() {
     long copies = 0;
     const auto start = std::chrono::steady_clock::now();
     for (std::size_t at = 0; at < stream.size(); at += chunk) {
-      parser.feed(std::span(stream).subspan(at, std::min(chunk, stream.size() - at)), [&](const mav::Received& received) {
-        const unsigned link = received.frame.system_id() % link_count;  // where this sender "is"
-        copies += std::popcount(router.route(received.frame, received.entry, link));
-        ++frames;
-      });
+      parser.feed(std::span(stream).subspan(at, std::min(chunk, stream.size() - at)),
+                  [&](const mav::Received& received) {
+                    const unsigned link = received.frame.system_id() % link_count;  // where this sender "is"
+                    copies += std::popcount(router.route(received.frame, received.entry, link));
+                    ++frames;
+                  });
     }
     const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     std::printf("router throughput: %.1f M frames/s (%ld frames of %.0f bytes, %.2f links each, %.0f MB/s)\n",

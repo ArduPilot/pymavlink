@@ -5,6 +5,8 @@
 // what reflection derives from the struct.
 // Run time: the entry table equals the C library's; and for every message, random payloads
 // framed by the C library decode and re-encode to the same bytes.
+#include <common/mavlink.h>
+
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -12,8 +14,6 @@
 #include <meta>
 #include <span>
 #include <utility>
-
-#include <common/mavlink.h>
 
 #include "common.hpp"
 #include "mav/check.hpp"
@@ -93,8 +93,9 @@ void compare_tables() {
            "CRC_EXTRA or lengths differ", name);
     expect(c_system == e.has_target_system && (!c_system || c->target_system_ofs == e.target_system_offset),
            "target system differs", name);
-    expect(c_component == e.has_target_component && (!c_component || c->target_component_ofs == e.target_component_offset),
-           "target component differs", name);
+    expect(
+        c_component == e.has_target_component && (!c_component || c->target_component_ofs == e.target_component_offset),
+        "target component differs", name);
   }
 }
 
@@ -128,7 +129,8 @@ void round_trip(Random& r) {
     const auto decoded = mav::decode<M>(*frame);
     std::array<std::byte, mav::max_frame_size> ours{};
     const std::size_t size = decoded ? mav::encode(*decoded, {system, component}, sequence, ours) : 0;
-    expect(size == c_size && std::memcmp(ours.data(), c_bytes, c_size) == 0, "decode and encode changed the frame", name);
+    expect(size == c_size && std::memcmp(ours.data(), c_bytes, c_size) == 0, "decode and encode changed the frame",
+           name);
   }
 }
 

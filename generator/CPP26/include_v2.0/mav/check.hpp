@@ -59,17 +59,28 @@ struct wire_scalar<T> {
 // The MAVLink name of a field element type. Any other type does not compile.
 template <class T>
 extern const std::string_view type_name;
-template <> inline constexpr std::string_view type_name<char> = "char";
-template <> inline constexpr std::string_view type_name<std::uint8_t> = "uint8_t";
-template <> inline constexpr std::string_view type_name<std::int8_t> = "int8_t";
-template <> inline constexpr std::string_view type_name<std::uint16_t> = "uint16_t";
-template <> inline constexpr std::string_view type_name<std::int16_t> = "int16_t";
-template <> inline constexpr std::string_view type_name<std::uint32_t> = "uint32_t";
-template <> inline constexpr std::string_view type_name<std::int32_t> = "int32_t";
-template <> inline constexpr std::string_view type_name<std::uint64_t> = "uint64_t";
-template <> inline constexpr std::string_view type_name<std::int64_t> = "int64_t";
-template <> inline constexpr std::string_view type_name<float> = "float";
-template <> inline constexpr std::string_view type_name<double> = "double";
+template <>
+inline constexpr std::string_view type_name<char> = "char";
+template <>
+inline constexpr std::string_view type_name<std::uint8_t> = "uint8_t";
+template <>
+inline constexpr std::string_view type_name<std::int8_t> = "int8_t";
+template <>
+inline constexpr std::string_view type_name<std::uint16_t> = "uint16_t";
+template <>
+inline constexpr std::string_view type_name<std::int16_t> = "int16_t";
+template <>
+inline constexpr std::string_view type_name<std::uint32_t> = "uint32_t";
+template <>
+inline constexpr std::string_view type_name<std::int32_t> = "int32_t";
+template <>
+inline constexpr std::string_view type_name<std::uint64_t> = "uint64_t";
+template <>
+inline constexpr std::string_view type_name<std::int64_t> = "int64_t";
+template <>
+inline constexpr std::string_view type_name<float> = "float";
+template <>
+inline constexpr std::string_view type_name<double> = "double";
 
 }  // namespace detail
 

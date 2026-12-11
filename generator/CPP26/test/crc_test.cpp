@@ -1,13 +1,13 @@
 // The CRC that runs (eight bytes at a time, see crc.hpp) against the bytewise form that the
 // compiler evaluates: every length from 0 to 300 bytes, at every start within a word, added
 // in one piece and in two.
+#include "mav/crc.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <span>
-
-#include "mav/crc.hpp"
 
 namespace {
 

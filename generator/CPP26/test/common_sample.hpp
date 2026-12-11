@@ -1,5 +1,7 @@
 // Hand-written stand-in for generator output: a few messages of the common dialect.
 // Offsets, lengths and CRC_EXTRA are what mavgen computes for them.
+// clang-format does not know C++26 annotations yet and would pull them apart:
+// clang-format off
 #pragma once
 
 #include <array>

@@ -65,10 +65,10 @@ class Crc {
         word = std::byteswap(word);  // the first byte must be the lowest
       }
       word ^= crc;
-      crc = static_cast<std::uint16_t>(
-          tables[7][word & 0xff] ^ tables[6][(word >> 8) & 0xff] ^ tables[5][(word >> 16) & 0xff] ^
-          tables[4][(word >> 24) & 0xff] ^ tables[3][(word >> 32) & 0xff] ^ tables[2][(word >> 40) & 0xff] ^
-          tables[1][(word >> 48) & 0xff] ^ tables[0][word >> 56]);
+      crc = static_cast<std::uint16_t>(tables[7][word & 0xff] ^ tables[6][(word >> 8) & 0xff] ^
+                                       tables[5][(word >> 16) & 0xff] ^ tables[4][(word >> 24) & 0xff] ^
+                                       tables[3][(word >> 32) & 0xff] ^ tables[2][(word >> 40) & 0xff] ^
+                                       tables[1][(word >> 48) & 0xff] ^ tables[0][word >> 56]);
       bytes = bytes.subspan(8);
     }
     value_ = crc;

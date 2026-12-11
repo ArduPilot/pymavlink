@@ -24,8 +24,7 @@ consteval A annotation(std::meta::info item) {
 
 // The fields of a message struct, in declaration (XML) order.
 consteval auto fields(std::meta::info type) {
-  return std::define_static_array(
-      std::meta::nonstatic_data_members_of(type, std::meta::access_context::unchecked()));
+  return std::define_static_array(std::meta::nonstatic_data_members_of(type, std::meta::access_context::unchecked()));
 }
 
 }  // namespace detail

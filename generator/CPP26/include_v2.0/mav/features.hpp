@@ -70,11 +70,14 @@ consteval bool has_type_named(const Dialects& dialects, std::string_view name, b
 
 // Does the dialect (given as ^^mavlink::<dialect>), or a dialect it includes, have a message
 // or an enum of this name?
+// clang-format would put a space into "[:Dialect:]::".
+// clang-format off
 template <std::meta::info Dialect, Name N>
 inline constexpr bool has_message = detail::has_type_named([:Dialect:]::dialects, N.view(), true);
 
 template <std::meta::info Dialect, Name N>
 inline constexpr bool has_enum = detail::has_type_named([:Dialect:]::dialects, N.view(), false);
+// clang-format on
 
 template <Message M, Name N>
 inline constexpr bool has_field = detail::field_named(^^M, N.view()) != std::meta::info{};

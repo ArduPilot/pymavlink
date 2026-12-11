@@ -97,9 +97,7 @@ class FrameView {
     return detail::load_le(&bytes_[layout().target], 4);
   }
 
-  constexpr std::span<const std::byte> payload() const {
-    return bytes_.subspan(layout().payload, payload_size());
-  }
+  constexpr std::span<const std::byte> payload() const { return bytes_.subspan(layout().payload, payload_size()); }
 
   // The bytes the CRC covers: everything after the magic up to the end of the payload.
   constexpr std::span<const std::byte> crc_input() const {

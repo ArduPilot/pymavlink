@@ -121,7 +121,8 @@ class Parser {
   constexpr void flush(OnFrame&& on_frame) {
     while (kept_ != 0) {
       const std::span<const std::byte> kept(kept_bytes_.data(), kept_);
-      const Candidate c = kept[0] == std::byte{magic_v2} ? examine(kept) : Candidate{Verdict::not_a_frame, 0, nullptr, {}};
+      const Candidate c =
+          kept[0] == std::byte{magic_v2} ? examine(kept) : Candidate{Verdict::not_a_frame, 0, nullptr, {}};
       if (c.verdict == Verdict::frame) {
         deliver(kept.first(c.size), c, on_frame);
         drop_kept(c.size);
@@ -142,9 +143,9 @@ class Parser {
 
   struct Candidate {
     Verdict verdict;
-    std::size_t size;     // frame: its size; incomplete: how many bytes are needed to go on
-    const Entry* entry;   // frame only
-    CrcStatus crc;        // frame only
+    std::size_t size;    // frame: its size; incomplete: how many bytes are needed to go on
+    const Entry* entry;  // frame only
+    CrcStatus crc;       // frame only
   };
 
   // Judges the bytes at the start of `data`, which begins with the start byte.
@@ -158,8 +159,8 @@ class Parser {
     if ((incompat & ~iflag_known) != 0) {
       return {Verdict::not_a_frame, 0, nullptr, {}};
     }
-    const std::size_t size = header_layout(incompat).payload + payload_size + crc_size +
-                             ((incompat & iflag_signed) ? signature_size : 0);
+    const std::size_t size =
+        header_layout(incompat).payload + payload_size + crc_size + ((incompat & iflag_signed) ? signature_size : 0);
     if (data.size() < size) {
       return {Verdict::incomplete, size, nullptr, {}};
     }

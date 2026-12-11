@@ -5,14 +5,14 @@
 //     digest, with the input fed in pieces of several sizes.
 //  3. Two more vectors from the standard's examples (FIPS 180-4 / NIST): one million 'a',
 //     and the 896-bit message.
-#include <string>
-#include <string_view>
+#include "mav/sha256.hpp"
+
 #include <array>
 #include <cstddef>
 #include <cstdio>
 #include <span>
-
-#include "mav/sha256.hpp"
+#include <string>
+#include <string_view>
 
 namespace {
 
@@ -74,8 +74,11 @@ int main() {
   }
   failures += digest_of(std::string(1'000'000, 'a')) !=
               from_hex("cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
-  failures += digest_of("abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu") !=
-              from_hex("cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1");
-  std::printf("sha256 (%s): lengths 0 to 300 in pieces of 1, 7, 64 and 300 bytes, and two standard vectors; %d failures\n", kind, failures);
+  failures += digest_of(
+                  "abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnop"
+                  "qrstnopqrstu") != from_hex("cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1");
+  std::printf(
+      "sha256 (%s): lengths 0 to 300 in pieces of 1, 7, 64 and 300 bytes, and two standard vectors; %d failures\n",
+      kind, failures);
   return failures != 0;
 }
