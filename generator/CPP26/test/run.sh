@@ -42,6 +42,18 @@ g++ -std=c++26 -freflection -Wall -Wextra -O2 -Wno-address-of-packed-member -I"$
     "$here/test/dialect_test.cpp" -o "$build/dialect_test"
 "$build/dialect_test"
 
+# Every dialect at once: the headers compile together.
+(cd "$here/../../.." && python3 -m pymavlink.tools.mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26_all" "$xml/all.xml" >/dev/null)
+g++ -std=c++26 -freflection -Wall -Wextra -I"$build/cpp26_all" -c "$here/test/all_dialects_test.cpp" -o "$build/all_dialects_test.o"
+echo "all dialects: ok"
+
+# Style: the library and tests follow .clang-format; the generated headers switch it off.
+if command -v clang-format >/dev/null; then
+  clang-format --dry-run -Werror "$here"/include_v2.0/mav/*.hpp "$here"/test/*.cpp "$here"/test/*.hpp
+  clang-format "$build/cpp26/common.hpp" | cmp -s - "$build/cpp26/common.hpp"
+  echo "clang-format: ok"
+fi
+
 # The example: it must build and run.
 g++ -std=c++26 -freflection -Wall -Wextra -Wno-missing-field-initializers -O2 -I"$build/cpp26" "$here/test/example.cpp" -o "$build/example"
 "$build/example" >/dev/null

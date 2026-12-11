@@ -1,6 +1,7 @@
 // What the frame layer knows about a message without decoding it, and tables of that.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -109,24 +110,20 @@ inline constexpr std::span<const std::meta::info> dialect_messages =
 // Several sorted entry lists as one. A message that appears in more than one list is kept
 // once; two different messages with one ID do not compile.
 consteval std::span<const Entry> merge_entries(std::initializer_list<std::span<const Entry>> lists) {
-  std::vector<Entry> merged;
+  std::vector<Entry> all;
   for (std::span<const Entry> list : lists) {
-    for (const Entry& entry : list) {
-      bool known = false;
-      for (const Entry& have : merged) {
-        if (have.id == entry.id) {
-          known = true;
-          if (have.crc_extra != entry.crc_extra || have.max_len != entry.max_len) {
-            detail::two_messages_share_an_id_but_differ();
-          }
-        }
-      }
-      if (!known) {
-        merged.push_back(entry);
-      }
+    all.insert(all.end(), list.begin(), list.end());
+  }
+  std::sort(all.begin(), all.end(), [](const Entry& a, const Entry& b) { return a.id < b.id; });
+  // The same message reached through two dialects is kept once.
+  std::vector<Entry> merged;
+  for (const Entry& entry : all) {
+    if (merged.empty() || merged.back().id != entry.id) {
+      merged.push_back(entry);
+    } else if (merged.back().crc_extra != entry.crc_extra || merged.back().max_len != entry.max_len) {
+      detail::two_messages_share_an_id_but_differ();
     }
   }
-  detail::sort_by_id(merged);
   return std::define_static_array(merged);
 }
 
