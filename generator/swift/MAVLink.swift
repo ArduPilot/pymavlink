@@ -107,8 +107,10 @@ extension MAVLinkBitmask {
     }
 
     private func metadataForUsedMembers() -> [(String, String)] {
+        // A member with no bits set (value 0) is contained in every value,
+        // even in the empty one, so only report it when no bits are set.
         return zip(Self.allMembers, Self.membersDescriptions).filter {
-                self.contains($0.0)
+                Self().contains($0.0) ? self.isEmpty : self.contains($0.0)
             }.map {
                 $0.1
             }

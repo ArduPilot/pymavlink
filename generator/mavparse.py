@@ -230,7 +230,9 @@ class MAVXML(object):
         self.enum = []
         # we use only the day for the parse_time, as otherwise
         # it causes a lot of unnecessary cache misses with ccache
-        self.parse_time = time.strftime("%a %b %d %Y")
+        epoch = os.environ.get("SOURCE_DATE_EPOCH")
+        self.parse_time = time.strftime(
+            "%a %b %d %Y", time.gmtime(int(epoch)) if epoch else time.localtime())
         self.version = 2
         self.include = []
         self.wire_protocol_version = wire_protocol_version
@@ -461,6 +463,10 @@ class MAVXML(object):
         self.message_names = {}
         self.largest_payload = 0
 
+        # every message the XML defines, including those the wire
+        # protocol can't carry
+        self.defined_message_ids = set(m.id for m in self.message)
+
         if not self.command_24bit:
             # remove messages with IDs > 255
             m2 = []
@@ -538,6 +544,12 @@ class MAVXML(object):
             if m.num_fields > 64:
                 raise MAVParseError("num_fields=%u : Maximum number of field names allowed is %u" % (
                     m.num_fields, 64))
+            if m.wire_length > 255:
+                # the length byte on the wire is a uint8, so a longer payload can
+                # never be sent or received; the generated code would silently
+                # truncate the length and copy more bytes than the payload buffer holds
+                raise MAVParseError("%s: payload length %u exceeds the MAVLink maximum of %u bytes" % (
+                    m.name, m.wire_length, 255))
             m.crc_extra = message_checksum(m)
 
             key = m.id
@@ -622,6 +634,7 @@ def check_duplicates(xml):
     msgmap = {}
     msg_name_map = {}
     enummap = {}
+    entry_owner = {}
     for x in xml:
         for m in x.message:
             key = m.id
@@ -663,6 +676,19 @@ def check_duplicates(xml):
                         enummap.get(s1) or enummap.get(s2)))
                     return True
                 enummap[s1] = enummap[s2] = "%s.%s = %s @ %s:%u" % (enum.name, entry.name, entry.value, entry.origin_file, entry.origin_line)
+                # Entry names share one namespace in the generated code (C
+                # enumerators, Python module constants), so the same name in
+                # two enums does not compile in C and silently takes the
+                # later value in Python.
+                if entry.end_marker:
+                    owner = "%s (generated end marker)" % enum.name
+                else:
+                    owner = "%s @ %s:%u" % (enum.name, entry.origin_file, entry.origin_line)
+                if entry.name in entry_owner:
+                    print("ERROR: Duplicate enum entry name %s: %s and %s" % (
+                        entry.name, entry_owner[entry.name], owner))
+                    return True
+                entry_owner[entry.name] = owner
 
     return False
 

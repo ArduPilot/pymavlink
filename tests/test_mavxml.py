@@ -4,6 +4,7 @@ Module to test MAVXML
 """
 
 import unittest
+from unittest import mock
 from importlib.resources import files as importlib_files
 
 import contextlib
@@ -15,6 +16,9 @@ import tempfile
 from pymavlink.generator import mavgen
 from pymavlink.generator.mavparse import MAVXML
 from pymavlink.generator.mavparse import MAVParseError
+from pymavlink.generator.mavparse import check_duplicates
+from pymavlink.generator.mavparse import PROTOCOL_1_0
+from pymavlink.generator.mavparse import PROTOCOL_2_0
 from pymavlink.generator.mavparse import merge_enums
 
 LOCATION_XML = '''<?xml version="1.0"?>
@@ -43,6 +47,36 @@ LOCATION_XML = '''<?xml version="1.0"?>
 </mavlink>
 '''
 
+PAYLOAD_XML = '''<?xml version="1.0"?>
+<mavlink>
+  <version>3</version>
+  <dialect>0</dialect>
+  <enums></enums>
+  <messages>
+    <message id="200" name="PAYLOAD_TEST">
+      <description>payload of a chosen length</description>
+      <field type="uint8_t[%d]" name="data">data</field>
+    </message>
+  </messages>
+</mavlink>
+'''
+
+PAYLOAD_MULTI_XML = '''<?xml version="1.0"?>
+<mavlink>
+  <version>3</version>
+  <dialect>0</dialect>
+  <enums></enums>
+  <messages>
+    <message id="201" name="PAYLOAD_MULTI_TEST">
+      <description>payload of a chosen length split over two fields</description>
+      <field type="uint8_t[%d]" name="first">first</field>
+%s      <field type="uint8_t[%d]" name="second">second</field>
+    </message>
+  </messages>
+</mavlink>
+'''
+
+
 class MAVXMLTest(unittest.TestCase):
     """
     Class to test MAVXML
@@ -62,10 +96,52 @@ class MAVXMLTest(unittest.TestCase):
             _ = MAVXML(test_filepath)
 
 
+    def test_payload_length(self):
+        """Test that a message payload may be at most 255 bytes"""
+        with tempfile.TemporaryDirectory() as directory:
+            xml = MAVXML(self.write_payload_xml(directory, 255))
+        self.assertEqual(xml.message[0].wire_length, 255)
+
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_payload_xml(directory, 256)
+            with self.assertRaises(MAVParseError):
+                _ = MAVXML(path)
+
+    def test_payload_length_multiple_fields(self):
+        """Test the payload limit on a payload spread over several fields"""
+        # 200 + 55 = 255 bytes over two fields is accepted
+        with tempfile.TemporaryDirectory() as directory:
+            xml = MAVXML(self.write_multi_field_payload_xml(directory, 200, 55))
+        self.assertEqual(xml.message[0].wire_length, 255)
+
+        # 200 + 56 = 256 bytes. Neither field is too long on its own, so the
+        # message passes the per-field checks and only the payload length check
+        # can reject it. Covered with the second field as a base field and as an
+        # extension.
+        for extension in (False, True):
+            protocol = PROTOCOL_2_0 if extension else PROTOCOL_1_0
+            with tempfile.TemporaryDirectory() as directory:
+                path = self.write_multi_field_payload_xml(directory, 200, 56, extension)
+                with self.assertRaises(MAVParseError):
+                    _ = MAVXML(path, protocol)
+
     def write_location_xml(self, directory, is_destination="false"):
         path = os.path.join(directory, "location.xml")
         with open(path, "w", encoding="utf-8") as f:
             f.write(LOCATION_XML % is_destination)
+        return path
+
+    def write_payload_xml(self, directory, length):
+        path = os.path.join(directory, "payload.xml")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(PAYLOAD_XML % length)
+        return path
+
+    def write_multi_field_payload_xml(self, directory, first, second, extension=False):
+        path = os.path.join(directory, "payload-multi.xml")
+        extensions = "      <extensions/>\n" if extension else ""
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(PAYLOAD_MULTI_XML % (first, extensions, second))
         return path
 
     def test_location_attributes(self):
@@ -122,6 +198,14 @@ class MAVXMLTest(unittest.TestCase):
         """Test that an unknown MAVLink wire protocol version raises an exception"""
         with self.assertRaises(MAVParseError):
             _ = MAVXML(filename="", wire_protocol_version=42)
+
+
+    def test_parse_time_from_source_date_epoch(self):
+        """Test that SOURCE_DATE_EPOCH, when set, fixes parse_time"""
+        test_filepath = importlib_files(__spec__.parent).joinpath("64-fields.xml")
+        with mock.patch.dict(os.environ, {"SOURCE_DATE_EPOCH": "1700000000"}):
+            xml = MAVXML(test_filepath)
+        self.assertEqual(xml.parse_time, "Tue Nov 14 2023")
 
 
     def test_wip_deprecated_superseded(self):
@@ -223,6 +307,56 @@ class MAVXMLTest(unittest.TestCase):
         entries = {e.name: e for e in merged.entry}
         self.assertIsNotNone(entries["EXTENDED_BOTH_DEPRECATED_ENUM_FROM_BASE"].enum_deprecated)
         self.assertIsNotNone(entries["EXTENDED_BOTH_DEPRECATED_ENUM_FROM_DIALECT"].enum_deprecated)
+
+
+def enums_xml(enums, first_value=0):
+    """Write a dialect holding only the given enums and parse it"""
+    body = ""
+    for name, entries in enums:
+        body += f'<enum name="{name}">'
+        for value, entry in enumerate(entries, first_value):
+            body += f'<entry value="{value}" name="{entry}"/>'
+        body += '</enum>'
+    with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False) as f:
+        f.write(f"<mavlink><enums>{body}</enums></mavlink>")
+    try:
+        return MAVXML(f.name)
+    finally:
+        os.remove(f.name)
+
+
+class DuplicateEnumEntryNameTest(unittest.TestCase):
+    """
+    Enum entry names share one namespace in the generated code, so the
+    same name must not appear in two different enums
+    """
+
+    def test_distinct_names_pass(self):
+        xml = enums_xml([("ENUM_A", ["A_ONE", "A_TWO"]), ("ENUM_B", ["B_ONE"])])
+        self.assertFalse(check_duplicates([xml]))
+
+    def test_same_name_in_two_enums_fails(self):
+        xml = enums_xml([("ENUM_A", ["SAME"]), ("ENUM_B", ["B_ONE", "SAME"])])
+        self.assertTrue(check_duplicates([xml]))
+
+    def test_same_name_in_two_enums_in_different_files_fails(self):
+        child = enums_xml([("ENUM_B", ["SAME"])])
+        parent = enums_xml([("ENUM_A", ["SAME"])])
+        self.assertTrue(check_duplicates([child, parent]))
+
+    def test_clash_with_generated_end_marker_fails(self):
+        xml = enums_xml([("ENUM_A", ["A_ONE"]), ("ENUM_B", ["ENUM_A_ENUM_END"])])
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertTrue(check_duplicates([xml]))
+        self.assertIn("ENUM_A (generated end marker)", out.getvalue())
+
+    def test_enum_extended_in_another_file_passes(self):
+        # A dialect adding entries to an enum from an included file (as
+        # ardupilotmega.xml does with MAV_CMD) is merged into one enum.
+        child = enums_xml([("ENUM_A", ["A_CHILD"])], first_value=10)
+        parent = enums_xml([("ENUM_A", ["A_ONE", "A_TWO"])])
+        self.assertFalse(check_duplicates([child, parent]))
 
 
 if __name__ == '__main__':

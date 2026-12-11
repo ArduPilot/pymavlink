@@ -16,6 +16,7 @@ with Interfaces;
 with MAVLink.V1.Common.Types;
 with MAVLink.V1.Common.Param_Sets;
 with MAVLink.V1.Common.Param_Values;
+with MAVLink.Raw_Floats;
 
 procedure Param_Set_SR0_PARAMS is
    use type Ada.Streams.Stream_Element_Offset;
@@ -27,7 +28,7 @@ procedure Param_Set_SR0_PARAMS is
    Ser         : GNAT.Serial_Communications.Serial_Port;
    Input       : Ada.Streams.Stream_Element_Array (1 .. 1024);
    Input_Last  : Ada.Streams.Stream_Element_Offset;
-   Output      : MAVLink.V1.Data_Buffer (1 .. 1024);
+   Output      : MAVLink.Data_Buffer (1 .. 1024);
    Output_Last : Natural := Output'First;
 
    Mav_Conn    : MAVLink.V1.Connection;
@@ -46,7 +47,10 @@ procedure Param_Set_SR0_PARAMS is
          Right  => Ada.Strings.Maps.To_Set (ASCII.Nul)) = "SR0_PARAMS"
       then
          Ada.Text_IO.Put (Param_Value.Param_Id & " = ");
-         IEEE_Text_IO.Put (Param_Value.Param_Value, Aft => 4, Exp => 0);
+         IEEE_Text_IO.Put
+           (MAVLink.Raw_Floats.To_Float (Param_Value.Param_Value),
+            Aft => 4,
+            Exp => 0);
          Ada.Text_IO.New_Line;
 
          return True;
@@ -79,7 +83,7 @@ begin
      (Source => "SR0_PARAMS",
       Count  => 16,
       Pad    => ASCII.Nul);
-   Param_Set.Param_Value := 11.0;
+   Param_Set.Param_Value := MAVLink.Raw_Floats.To_Raw (11.0);
    Param_Set.Param_Type := MAVLink.V1.Common.Types.Real32;
 
    MAVLink.V1.Common.Param_Sets.Encode

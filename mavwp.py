@@ -6,7 +6,9 @@ Released under GNU LGPL version 3 or later
 '''
 
 import time, copy
+import json
 import logging
+import math
 import re
 
 from . import mavutil
@@ -16,6 +18,9 @@ try:
     HAVE_PROTOBUF = True
 except ImportError:
     HAVE_PROTOBUF = False
+
+# a MISSION_ITEM_INT x or y of INT32_MAX means "not set"
+INT32_MAX = 2**31 - 1
 
 
 class MAVWPError(Exception):
@@ -220,12 +225,49 @@ class MissionItemProtocol(object):
                    waypoint.z or defaults.z)
             self.add(w)
 
+    def _plan_item(self, frame, command, autocontinue, params, current=0):
+        '''return a mission item from QGroundControl plan values; params
+        are param1-4 and x/y/z, with None (JSON null) standing for NaN'''
+        params = [float('nan') if p is None else float(p) for p in params]
+        if len(params) != 7:
+            raise MAVWPError("plan item needs 7 params, not %u" % len(params))
+        args = [self.target_system, self.target_component, 0,
+                int(frame), int(command), current, int(autocontinue)] + params
+        if mavutil.mavlink20():
+            args.append(self.mav_mission_type())
+        elif self.mav_mission_type() != mavutil.mavlink.MAV_MISSION_TYPE_MISSION:
+            raise ValueError("Not using mavlink2")
+        return mavutil.mavlink.MAVLink_mission_item_message(*args)
+
+    def _read_plan_items(self, plan):
+        '''return the items of this mission type in a QGroundControl plan'''
+        raise MAVWPError("QGroundControl plan files are not supported here")
+
+    def _read_plan(self, file):
+        '''read a QGroundControl .plan (JSON) file'''
+        try:
+            plan = json.load(file)
+        except ValueError as e:
+            raise MAVWPError("invalid plan file: %s" % e)
+        if not isinstance(plan, dict) or plan.get('fileType') != 'Plan':
+            raise MAVWPError("not a QGroundControl plan file")
+        try:
+            items = self._read_plan_items(plan)
+        except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
+            raise MAVWPError("invalid plan file: %s %s" % (type(e).__name__, e))
+        for w in items:
+            self.add(w)
+
     def load(self, filename):
         '''load waypoints from a file.
         returns number of waypoints loaded'''
         f = open(filename, mode='r')
         version_line = f.readline().strip()
-        if version_line == "QGC WPL 100":
+        if version_line.startswith("{"):
+            # QGroundControl .plan file (JSON)
+            f.seek(0)
+            readfn = self._read_plan
+        elif version_line == "QGC WPL 100":
             readfn = self._read_waypoints_v100
         elif version_line == "QGC WPL 110":
             readfn = self._read_waypoints_v110
@@ -268,10 +310,13 @@ class MissionItemProtocol(object):
         for w in self.wpoints:
             if getattr(w, 'comment', None):
                 f.write("# %s\n" % w.comment)
-            f.write("%u\t%u\t%u\t%u\t%f\t%f\t%f\t%f\t%f\t%f\t%f\t%u\n" % (
+            # Mission Planner's .NET Framework parser requires this NaN spelling.
+            values = ["NaN" if math.isnan(value) else "%f" % value
+                      for value in (w.param1, w.param2, w.param3, w.param4,
+                                    w.x, w.y, w.z)]
+            f.write("%u\t%u\t%u\t%u\t%s\t%u\n" % (
                 w.seq, w.current, w.frame, w.command,
-                w.param1, w.param2, w.param3, w.param4,
-                w.x, w.y, w.z, w.autocontinue))
+                '\t'.join(values), w.autocontinue))
         f.close()
 
     def is_location_marker_wp(self, w):
@@ -446,6 +491,100 @@ class MAVWPLoader(MissionItemProtocol):
             self.add(w, comment)
             comment = ''
 
+    def _read_plan_items(self, plan):
+        '''return the mission items in a QGroundControl plan.  As in QGC
+        WPL files, item 0 is the planned home position'''
+        mission = plan['mission']
+        if mission.get('version') != 2:
+            raise MAVWPError("unsupported plan mission version %s" % mission.get('version'))
+        home = mission.get('plannedHomePosition') or [0, 0, 0]
+        items = [self._plan_item(mavutil.mavlink.MAV_FRAME_GLOBAL,
+                                 mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
+                                 1, [0, 0, 0, 0] + list(home[:3]), current=1)]
+        seq_for_jump_id = {}
+        for item in mission['items']:
+            if item.get('type') != 'SimpleItem':
+                raise MAVWPError("unsupported plan item: %s %s" % (
+                    item.get('type'), item.get('complexItemType', '')))
+            if 'doJumpId' in item:
+                seq_for_jump_id[item['doJumpId']] = len(items)
+            items.append(self._plan_item(item['frame'], item['command'],
+                                         item['autoContinue'], item['params']))
+        # DO_JUMP targets are given as doJumpId, not sequence number
+        for w in items:
+            if w.command == mavutil.mavlink.MAV_CMD_DO_JUMP:
+                if int(w.param1) not in seq_for_jump_id:
+                    raise MAVWPError("DO_JUMP to unknown doJumpId %u" % w.param1)
+                w.param1 = seq_for_jump_id[int(w.param1)]
+        return items
+
+    def _plan_params(self, w):
+        '''return param1-4 and x/y/z of w as written in a QGroundControl
+        plan, with NaN as None (JSON null)'''
+        x = w.x
+        y = w.y
+        if w.get_type() == 'MISSION_ITEM_INT':
+            # INT32_MAX in x or y means "not set", like NaN in MISSION_ITEM
+            if x == INT32_MAX:
+                x = float('nan')
+            if y == INT32_MAX:
+                y = float('nan')
+            # only a position is scaled: latitude/longitude by 1e7, local
+            # x/y in metres by 1e4.  Other commands carry plain values
+            if self.is_location_command(w.command):
+                frame = mavutil.mavlink.enums['MAV_FRAME'].get(w.frame)
+                name = frame.name if frame is not None else ''
+                if name.startswith('MAV_FRAME_GLOBAL'):
+                    x /= 1.0e7
+                    y /= 1.0e7
+                elif name.startswith(('MAV_FRAME_LOCAL', 'MAV_FRAME_BODY')):
+                    x /= 1.0e4
+                    y /= 1.0e4
+        params = [w.param1, w.param2, w.param3, w.param4, x, y, w.z]
+        return [None if math.isnan(p) else p for p in params]
+
+    def save_as_plan(self, filename, firmware_type=None, vehicle_type=None):
+        '''save waypoints to a QGroundControl .plan (JSON) file.  As in
+        QGC WPL files, item 0 is the planned home position.
+        firmware_type is a MAV_AUTOPILOT (default ArduPilot) and
+        vehicle_type a MAV_TYPE (default generic)'''
+        if firmware_type is None:
+            firmware_type = mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA
+        if vehicle_type is None:
+            vehicle_type = mavutil.mavlink.MAV_TYPE_GENERIC
+        home = [0, 0, 0]
+        if self.count() > 0:
+            home = [p or 0 for p in self._plan_params(self.wpoints[0])[4:]]
+        items = []
+        for w in self.wpoints[1:]:
+            # DO_JUMP refers to its target by doJumpId, so the sequence
+            # number is written as doJumpId, as QGC does
+            items.append({
+                'autoContinue': bool(w.autocontinue),
+                'command': w.command,
+                'doJumpId': w.seq,
+                'frame': w.frame,
+                'params': self._plan_params(w),
+                'type': 'SimpleItem',
+            })
+        plan = {
+            'fileType': 'Plan',
+            'geoFence': {'circles': [], 'polygons': [], 'version': 2},
+            'groundStation': 'pymavlink',
+            'mission': {
+                'firmwareType': firmware_type,
+                'items': items,
+                'plannedHomePosition': home,
+                'vehicleType': vehicle_type,
+                'version': 2,
+            },
+            'rallyPoints': {'points': [], 'version': 2},
+            'version': 1,
+        }
+        with open(filename, 'w') as f:
+            json.dump(plan, f, indent=4, sort_keys=True)
+            f.write('\n')
+
     def is_location_command(self, cmd):
         '''see if cmd is a MAV_CMD with a latitude/longitude'''
         mav_cmd = mavutil.mavlink.enums['MAV_CMD']
@@ -509,6 +648,41 @@ class MissionItemProtocol_Fence(MissionItemProtocol):
     def is_location_command(self, cmd):
         '''returns true if cmd nominates a location in param5/param6/param7'''
         return True
+
+    def _read_plan_items(self, plan):
+        '''return the fence items in a QGroundControl plan'''
+        fence = plan['geoFence']
+        items = []
+        for polygon in fence.get('polygons', []):
+            if polygon['inclusion']:
+                command = mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION
+            else:
+                command = mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_EXCLUSION
+            vertices = polygon['polygon']
+            for vertex in vertices:
+                items.append(self._plan_item(
+                    mavutil.mavlink.MAV_FRAME_GLOBAL, command, 0,
+                    [len(vertices), 0, 0, 0, vertex[0], vertex[1], 0]))
+        for circle in fence.get('circles', []):
+            (lat, lon) = circle['circle']['center'][:2]
+            if circle.get('homeCentered', False):
+                # the vehicle centres this circle on its home position
+                command = mavutil.mavlink.MAV_CMD_NAV_FENCE_HOME_CIRCLE_INCLUSION
+                (lat, lon) = (0, 0)
+            elif circle['inclusion']:
+                command = mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_INCLUSION
+            else:
+                command = mavutil.mavlink.MAV_CMD_NAV_FENCE_CIRCLE_EXCLUSION
+            items.append(self._plan_item(
+                mavutil.mavlink.MAV_FRAME_GLOBAL, command, 0,
+                [circle['circle']['radius'], 0, 0, 0, lat, lon, 0]))
+        breach_return = fence.get('breachReturn')
+        if breach_return:
+            items.append(self._plan_item(
+                mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+                mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT, 0,
+                [0, 0, 0, 0] + list(breach_return[:3])))
+        return items
 
     def load(self, filename):
         '''try to load from an old "FENCE_POINT" format file (just a list of
@@ -601,6 +775,23 @@ class MissionItemProtocol_Rally(MissionItemProtocol):
     def is_location_command(self, cmd):
         '''returns true if cmd nominates a location in param5/param6/param7'''
         return True
+
+    def _read_plan_items(self, plan):
+        '''return the rally points in a QGroundControl plan'''
+        items = []
+        for point in plan['rallyPoints'].get('points', []):
+            if isinstance(point, dict):
+                # version 3: coordinate with the frame of its altitude
+                (lat, lon, alt) = point['coordinate'][:3]
+                frame = point['frame']
+            else:
+                # version 2: [lat, lon, alt], altitude relative to home
+                (lat, lon, alt) = point[:3]
+                frame = mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT
+            items.append(self._plan_item(
+                frame, mavutil.mavlink.MAV_CMD_NAV_RALLY_POINT, 0,
+                [0, 0, 0, 0, lat, lon, alt]))
+        return items
 
     def load(self, filename):
         '''attempts to load from legacy rally file'''
@@ -752,7 +943,7 @@ class MAVRallyLoader(object):
 
             if (a[0].lower() == "rally"):
                 self.create_and_append_rally_point(float(a[1]) * 1e7, float(a[2]) * 1e7,
-                                                   float(a[3]), float(a[4]), float(a[5]) * 100.0, int(a[6]))
+                                                   float(a[3]), float(a[4]), round(float(a[5]) * 100.0), int(a[6]))
         f.close()
         return len(self.rally_points)
 
@@ -761,7 +952,7 @@ class MAVRallyLoader(object):
         f = open(filename, mode='w')
         for p in self.rally_points:
             f.write("RALLY %f\t%f\t%f\t%f\t%f\t%d\n" % (p.lat * 1e-7, p.lng * 1e-7, p.alt,
-                                                        p.break_alt, p.land_dir, p.flags))
+                                                        p.break_alt, p.land_dir * 0.01, p.flags))
         f.close()
 
 class MAVFenceError(Exception):

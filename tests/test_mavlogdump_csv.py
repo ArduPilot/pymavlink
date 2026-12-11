@@ -1,0 +1,44 @@
+import csv
+import io
+from pathlib import Path
+import struct
+import subprocess
+import sys
+
+import pytest
+
+from pymavlink import mavutil
+
+
+@pytest.mark.parametrize(
+    ("options", "delimiter"),
+    [
+        ([], ","),
+        (["--csv_sep=tab"], "\t"),
+        (["--csv_sep=\t"], "\t"),
+        (["--csv_sep=;"], ";"),
+        (["--csv_sep=|"], "|"),
+    ],
+    ids=["default", "tab-alias", "literal-tab", "semicolon", "pipe"],
+)
+def test_csv_separator(tmp_path, options, delimiter):
+    log = tmp_path / "status.tlog"
+    with log.open("wb") as output:
+        writer = mavutil.mavlink.MAVLink(output)
+        for index in range(2):
+            output.write(struct.pack(">Q", (1704069000 + index) * 1000000))
+            writer.system_time_send(123456789 + index, 1000 + index)
+
+    tool = Path(__file__).resolve().parents[1] / "tools" / "mavlogdump.py"
+    result = subprocess.run(
+        [sys.executable, str(tool), "--format=csv", "--types=SYSTEM_TIME", *options, str(log)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    assert list(csv.reader(io.StringIO(result.stdout), delimiter=delimiter)) == [
+        ["timestamp", "SYSTEM_TIME.time_unix_usec", "SYSTEM_TIME.time_boot_ms"],
+        ["1704069000.00000000", "123456789", "1000"],
+        ["1704069001.00000000", "123456790", "1001"],
+    ]

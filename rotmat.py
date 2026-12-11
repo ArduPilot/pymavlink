@@ -123,7 +123,14 @@ class Vector3(object):
 
     def angle(self, v):
         '''return the angle between this vector and another vector'''
-        return acos((self * v) / (self.length() * v.length()))
+        cos_angle = (self * v) / (self.length() * v.length())
+        # rounding can push the cosine just outside [-1, 1] for (anti)parallel
+        # vectors; only clamp when acos() rejects it, so the common in-range
+        # call costs no more than before
+        try:
+            return acos(cos_angle)
+        except ValueError:
+            return acos(max(min(cos_angle, 1.0), -1.0))
 
     def normalized(self):
         return self.__div__(self.length())
@@ -217,7 +224,12 @@ class Matrix3(object):
         T13 = self.c.x
         T33 = self.c.z
         yaw = atan2(-T21, T22)
-        roll = asin(T23)
+        # rounding can push T23 just outside [-1, 1] at 90 degrees of roll;
+        # clamp only on failure to keep the common case fast
+        try:
+            roll = asin(T23)
+        except ValueError:
+            roll = asin(max(min(T23, 1.0), -1.0))
         pitch = atan2(-T13, T33)
         return (roll, pitch, yaw)
 
@@ -417,9 +429,19 @@ class Matrix3(object):
            will produce a vector pointing in the same direction as vec2'''
         angle = vec1.angle(vec2)
         cross = vec1 % vec2
-        if cross.length() == 0:
+        # rounding can leave a tiny cross product for colinear vectors
+        if cross.length() <= 1e-12 * vec1.length() * vec2.length():
             # the two vectors are colinear
-            return self.from_euler(0,0,angle)
+            if angle < pi/2:
+                return self.identity()
+            # opposite directions: rotate by pi about any axis perpendicular
+            # to vec1, preferring the z axis so a horizontal vec1 gets a yaw
+            axis = Vector3(0, 0, 1)
+            if abs(vec1.z) > 0.9 * vec1.length():
+                axis = Vector3(1, 0, 0)
+            axis = axis - vec1 * ((axis * vec1) / (vec1 * vec1))
+            axis.normalize()
+            return self.from_axis_angle(axis, pi)
         cross.normalize()
         return self.from_axis_angle(cross, angle)
 
@@ -507,7 +529,7 @@ rotations = [
     Rotation("ROTATION_ROLL_270_PITCH_270",      270, 270,   0),
     Rotation("ROTATION_ROLL_90_PITCH_180_YAW_90", 90, 180,  90),
     Rotation("ROTATION_ROLL_90_YAW_270",          90,   0, 270),
-    Rotation("ROTATION_ROLL_90_PITCH_68_YAW_293", 90,  68, 270),
+    Rotation("ROTATION_ROLL_90_PITCH_68_YAW_293", 90, 68.8, 293.3),  # the name truncates the angles, as in AP_Math
     Rotation("ROTATION_PITCH_315",                 0, 315,   0),
     Rotation("ROTATION_ROLL_90_PITCH_315",        90, 315,   0),
     Rotation("ROTATION_PITCH_7",                   0,   7,   0),

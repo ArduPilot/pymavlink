@@ -25,7 +25,7 @@ def mav_to_gpx(infilename, outfilename, display_types=None):
     outf = open(outfilename, mode='w')
 
     def process_packet(timestamp, lat, lon, alt, hdg, v):
-        t = time.localtime(timestamp)
+        t = time.gmtime(timestamp)
         outf.write('''<trkpt lat="%s" lon="%s">
   <ele>%s</ele>
   <time>%s</time>
