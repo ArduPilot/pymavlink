@@ -29,7 +29,7 @@ CXX_TYPE = {
 
 UNSIGNED_BY_SIZE = {1: 'uint8_t', 2: 'uint16_t', 4: 'uint32_t', 8: 'uint64_t'}
 
-FIXED_HEADERS = ['address.hpp', 'annotations.hpp', 'check.hpp', 'codec.hpp', 'crc.hpp', 'entry.hpp', 'frame.hpp',
+FIXED_HEADERS = ['address.hpp', 'annotations.hpp', 'check.hpp', 'codec.hpp', 'crc.hpp', 'entry.hpp', 'features.hpp', 'frame.hpp',
                  'parser.hpp', 'reflect.hpp', 'router.hpp', 'sha256.hpp', 'signing.hpp', 'types.hpp']
 
 
@@ -122,6 +122,7 @@ def generate_dialect(directory, xml, by_name, enum_types):
     w('#include "mav/annotations.hpp"')
     w('#include "mav/entry.hpp"')
     w('#include "mav/types.hpp"')
+    w('#include "%s_features.hpp"' % xml.basename)
     for name in direct:
         w('#include "%s.hpp"' % name)
     w('')
@@ -165,6 +166,10 @@ def generate_dialect(directory, xml, by_name, enum_types):
         w('};')
         w('')
 
+    w('// This dialect and every dialect it includes, for look-ups by name (mav/features.hpp).')
+    w('inline constexpr std::array dialects{%s};' % ', '.join(
+        '^^mavlink::%s' % n for n in [xml.basename] + includes))
+    w('')
     w('// The entries of every message this dialect knows: its own and those of the dialects it')
     w('// includes. Evaluated only where it is called.')
     w('consteval std::span<const mav::Entry> entries() {')
@@ -175,6 +180,27 @@ def generate_dialect(directory, xml, by_name, enum_types):
     w('}  // namespace mavlink::%s' % xml.basename)
 
     with open(os.path.join(directory, xml.basename + '.hpp'), mode='w', encoding='utf-8') as f:
+        f.write('\n'.join(out) + '\n')
+
+
+def generate_features(directory, xml):
+    '''write <directory>/<dialect>_features.hpp: a macro for each message and each field'''
+    out = []
+    w = out.append
+    w('// What MAVLink dialect %s defines, as macros for #if. Generated from %s.xml, do not edit.' % (
+        xml.basename, xml.basename))
+    w('//')
+    w('//   #if defined(MAVLINK_HAS_<MESSAGE>)')
+    w('//   #if defined(MAVLINK_HAS_<MESSAGE>_<field>)')
+    w('//')
+    w('// Included by %s.hpp. Messages of included dialects are in their own files.' % xml.basename)
+    w('#pragma once')
+    w('')
+    for m in xml.message:
+        w('#define MAVLINK_HAS_%s 1' % m.name)
+        for f in m.fields:
+            w('#define MAVLINK_HAS_%s_%s 1' % (m.name, f.name))
+    with open(os.path.join(directory, xml.basename + '_features.hpp'), mode='w', encoding='utf-8') as f:
         f.write('\n'.join(out) + '\n')
 
 
@@ -204,4 +230,5 @@ def generate(basename, xml_list):
     enum_types = enum_underlying_types(xml_list)
     for xml in xml_list:
         generate_dialect(basename, xml, by_name, enum_types)
+        generate_features(basename, xml)
     copy_fixed_headers(basename)

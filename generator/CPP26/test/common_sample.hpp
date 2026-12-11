@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <meta>
 
 #include "mav/annotations.hpp"
 #include "mav/types.hpp"
@@ -59,5 +60,8 @@ struct [[=mav::message{.id = 253, .crc_extra = 83, .min_len = 51, .max_len = 54}
   [[=mav::wire{51}, =mav::extension]] std::uint16_t id;
   [[=mav::wire{53}, =mav::extension]] std::uint8_t chunk_seq;
 };
+
+// As the generator writes it: this dialect and those it includes.
+inline constexpr std::array dialects{^^mavlink::common};
 
 }  // namespace mavlink::common

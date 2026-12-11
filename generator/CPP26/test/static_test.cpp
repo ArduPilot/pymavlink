@@ -8,6 +8,7 @@
 #include "mav/check.hpp"
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
+#include "mav/features.hpp"
 #include "mav/parser.hpp"
 #include "mav/router.hpp"
 #include "mav/sha256.hpp"
@@ -335,6 +336,25 @@ constexpr bool parser_takes_signed_frames() {
   return e.size == 17 + 18 + 2 + 13 && found == 1;
 }
 static_assert(parser_takes_signed_frames());
+
+// Questions by name.
+static_assert(mav::has_message<^^mavlink::common, "TIMESYNC"> && !mav::has_message<^^mavlink::common, "NO_SUCH">);
+static_assert(!mav::has_message<^^mavlink::common, "MAV_TYPE"> && mav::has_enum<^^mavlink::common, "MAV_TYPE">);
+static_assert(mav::has_field<TIMESYNC, "target_system"> && !mav::has_field<TIMESYNC, "no_such">);
+static_assert(mav::has_enumerator<MAV_TYPE, "QUADROTOR"> && !mav::has_enumerator<MAV_TYPE, "SPACESHIP">);
+static_assert(mav::enumerator_or<MAV_TYPE, "QUADROTOR">(MAV_TYPE::GENERIC) == MAV_TYPE::QUADROTOR);
+static_assert(mav::enumerator_or<MAV_TYPE, "SPACESHIP">(MAV_TYPE::GENERIC) == MAV_TYPE::GENERIC);
+
+// This compiles although HEARTBEAT has no target_system: that is the point.
+constexpr bool sets_by_name() {
+  TIMESYNC timesync{};
+  HEARTBEAT beat{.custom_mode = 4};
+  bool ok = mav::set<"target_system">(timesync, 70000) && timesync.target_system == 70000;
+  ok = ok && !mav::set<"target_system">(beat, 70000);
+  ok = ok && mav::get_or<"target_system">(timesync, 1u) == 70000 && mav::get_or<"target_system">(beat, 1u) == 1;
+  return ok && mav::get_or<"custom_mode">(beat, 0u) == 4;
+}
+static_assert(sets_by_name());
 
 // Addresses of messages, by annotation.
 static_assert(mav::Targeted<TIMESYNC> && mav::ComponentTargeted<TIMESYNC> && mav::Targeted<PARAM_SET>);

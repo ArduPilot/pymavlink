@@ -19,6 +19,19 @@
 #include "mav/check.hpp"
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
+#include "mav/features.hpp"
+
+// Look-ups by name reach the dialects that common includes; the macros come with the header.
+static_assert(mav::has_message<^^mavlink::common, "HEARTBEAT">);  // defined in minimal
+static_assert(mav::has_message<^^mavlink::common, "TIMESYNC"> && !mav::has_message<^^mavlink::minimal, "TIMESYNC">);
+static_assert(mav::has_enum<^^mavlink::common, "MAV_TYPE"> && !mav::has_message<^^mavlink::common, "NO_SUCH">);
+static_assert(mav::has_field<mavlink::common::HEARTBEAT, "custom_mode">);
+#if !defined(MAVLINK_HAS_HEARTBEAT) || !defined(MAVLINK_HAS_HEARTBEAT_custom_mode) || !defined(MAVLINK_HAS_TIMESYNC_tc1)
+#error "feature macros are missing"
+#endif
+#if defined(MAVLINK_HAS_NO_SUCH) || defined(MAVLINK_HAS_HEARTBEAT_no_such)
+#error "feature macros that should not exist"
+#endif
 
 namespace {
 
