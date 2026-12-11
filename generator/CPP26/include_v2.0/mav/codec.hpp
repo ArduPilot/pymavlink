@@ -18,19 +18,42 @@
 
 namespace mav {
 
-// Fields are copied byte for byte, so the host must store them as the wire does.
-static_assert(std::endian::native == std::endian::little, "a little-endian target is required");
+// The wire is little-endian. On a little-endian host fields are copied as they are; on a
+// big-endian host each one is byte-swapped on the way. Mixed-endian hosts are not supported.
+static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
 
 namespace detail {
 
 template <class T>
 concept Scalar = std::is_arithmetic_v<T> || std::is_enum_v<T>;
 
+template <std::size_t Size>
+struct uint_of_size;
+template <> struct uint_of_size<2> { using type = std::uint16_t; };
+template <> struct uint_of_size<4> { using type = std::uint32_t; };
+template <> struct uint_of_size<8> { using type = std::uint64_t; };
+
+// Converts a field between host and wire byte order; the same operation in both directions.
+template <Scalar T>
+constexpr T swap_if_big_endian(T value) {
+  if constexpr (std::endian::native == std::endian::little || sizeof(T) == 1) {
+    return value;
+  } else {
+    using Bits = typename uint_of_size<sizeof(T)>::type;
+    return std::bit_cast<T>(std::byteswap(std::bit_cast<Bits>(value)));
+  }
+}
+
 template <Scalar T>
 constexpr void put(std::byte* out, T value) {
-  const auto raw = std::bit_cast<std::array<std::byte, sizeof(T)>>(value);
-  for (std::size_t i = 0; i < sizeof(T); ++i) {
-    out[i] = raw[i];
+  value = swap_if_big_endian(value);
+  if consteval {
+    const auto raw = std::bit_cast<std::array<std::byte, sizeof(T)>>(value);
+    for (std::size_t i = 0; i < sizeof(T); ++i) {
+      out[i] = raw[i];
+    }
+  } else {
+    std::memcpy(out, &value, sizeof(T));  // a plain store; `out` need not be aligned
   }
 }
 
@@ -50,11 +73,16 @@ constexpr void put(std::byte* out, const chars<N>& text) {
 
 template <Scalar T>
 constexpr void get(const std::byte* in, T& value) {
-  std::array<std::byte, sizeof(T)> raw{};
-  for (std::size_t i = 0; i < sizeof(T); ++i) {
-    raw[i] = in[i];
+  if consteval {
+    std::array<std::byte, sizeof(T)> raw{};
+    for (std::size_t i = 0; i < sizeof(T); ++i) {
+      raw[i] = in[i];
+    }
+    value = std::bit_cast<T>(raw);
+  } else {
+    std::memcpy(&value, in, sizeof(T));  // a plain load; `in` need not be aligned
   }
-  value = std::bit_cast<T>(raw);
+  value = swap_if_big_endian(value);
 }
 
 template <Scalar T, std::size_t N>
@@ -116,9 +144,10 @@ constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target) {
 }
 
 // The part of encode() that is the same for every message, kept out of the template so that
-// it exists once. Expects the untrimmed payload already in place after the header.
+// it exists once (hence noinline: at -O2 the compiler would copy it into every message's
+// encoder). Expects the untrimmed payload already in place after the header.
 // Returns the frame size.
-constexpr std::size_t finish_frame(std::span<std::byte> out, std::uint8_t incompat, const message& info, Sender from,
+[[gnu::noinline]] constexpr std::size_t finish_frame(std::span<std::byte> out, std::uint8_t incompat, const message& info, Sender from,
                                    std::uint8_t sequence, SystemId target) {
   const HeaderLayout at = header_layout(incompat);
   // Trailing zero bytes are not sent, but at least one payload byte is.
@@ -147,8 +176,12 @@ constexpr std::size_t finish_frame(std::span<std::byte> out, std::uint8_t incomp
   return end + crc_size;
 }
 
-// Copies the payload of `frame` to `out`, cutting it or padding it with zeros to out.size().
-constexpr void load_payload(FrameView frame, std::span<std::byte> out) {
+// The part of decode() that is the same for every message: checks the message ID and copies
+// the payload to `out`, cutting it or padding it with zeros to out.size().
+[[gnu::noinline]] constexpr bool open_payload(FrameView frame, std::uint32_t message_id, std::span<std::byte> out) {
+  if (frame.message_id() != message_id) {
+    return false;
+  }
   const std::span<const std::byte> sent = frame.payload();
   const std::size_t n = sent.size() < out.size() ? sent.size() : out.size();
   if consteval {
@@ -162,6 +195,7 @@ constexpr void load_payload(FrameView frame, std::span<std::byte> out) {
     std::memcpy(out.data(), sent.data(), n);
     std::memset(out.data() + n, 0, out.size() - n);
   }
+  return true;
 }
 
 }  // namespace detail
@@ -196,13 +230,10 @@ enum class DecodeError : std::uint8_t {
 // what M knows (a newer sender's extensions) are ignored. The CRC is not checked here.
 template <Message M>
 constexpr std::expected<M, DecodeError> decode(FrameView frame) {
-  constexpr message info = message_info<M>;
-  if (frame.message_id() != info.id) {
+  std::array<std::byte, message_info<M>.max_len> payload;
+  if (!detail::open_payload(frame, message_info<M>.id, payload)) {
     return std::unexpected(DecodeError::wrong_message_id);
   }
-
-  std::array<std::byte, info.max_len> payload;
-  detail::load_payload(frame, payload);
 
   M msg{};
   template for (constexpr std::meta::info field : detail::fields(^^M)) {

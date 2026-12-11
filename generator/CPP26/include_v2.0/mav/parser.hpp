@@ -1,0 +1,191 @@
+// Finds frames in a stream of bytes that arrives in chunks of any size.
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "crc.hpp"
+#include "entry.hpp"
+#include "frame.hpp"
+
+namespace mav {
+
+enum class CrcStatus : std::uint8_t {
+  good,
+  bad,          // known message, wrong CRC
+  not_checked,  // unknown message: no CRC_EXTRA to check with
+};
+
+// A frame the parser found. `frame` points into the caller's chunk or into the parser and is
+// valid only during the callback.
+struct Received {
+  FrameView frame;
+  const Entry* entry;  // null if the message ID is not in the table
+  CrcStatus crc;
+};
+
+struct ParserOptions {
+  // Deliver frames with an unknown message ID. Their CRC cannot be checked, so garbage that
+  // looks like a frame is delivered too.
+  bool deliver_unknown = false;
+  // Deliver frames of a known message with a wrong CRC and continue after them. If the
+  // candidate was garbage, a real frame that starts inside it is lost.
+  bool deliver_bad_crc = false;
+};
+
+struct ParserStats {
+  std::uint32_t frames = 0;         // delivered
+  std::uint32_t skipped_bytes = 0;  // not part of any delivered frame
+};
+
+class Parser {
+ public:
+  constexpr explicit Parser(Table table, ParserOptions options = {}) : table_(table), options_(options) {}
+
+  // Consumes all of `chunk` and calls on_frame(const Received&) for each frame found.
+  // A frame that lies wholly inside `chunk` is not copied. A frame cut by the end of the
+  // chunk is kept in the parser until the rest arrives. A ring buffer that wraps is fed as
+  // two calls.
+  template <class OnFrame>
+  constexpr void feed(std::span<const std::byte> chunk, OnFrame&& on_frame) {
+    // First finish what an earlier chunk left behind.
+    while (kept_ != 0) {
+      const std::span<const std::byte> kept(kept_bytes_.data(), kept_);
+      if (kept[0] != std::byte{magic_v2}) {
+        // Left over after a frame or a false start: move on to the next start byte.
+        const auto next = std::find(kept.begin(), kept.end(), std::byte{magic_v2});
+        const std::size_t skip = static_cast<std::size_t>(next - kept.begin());
+        stats_.skipped_bytes += skip;
+        drop_kept(skip);
+        continue;
+      }
+      const Candidate c = examine(kept);
+      if (c.verdict == Verdict::incomplete) {
+        const std::size_t take = std::min(c.size - kept_, chunk.size());
+        if (take == 0) {
+          return;  // chunk used up, still waiting
+        }
+        std::copy_n(chunk.begin(), take, kept_bytes_.begin() + kept_);
+        kept_ += take;
+        chunk = chunk.subspan(take);
+      } else if (c.verdict == Verdict::frame) {
+        deliver(kept.first(c.size), c, on_frame);
+        drop_kept(c.size);
+      } else {
+        // Not a frame: give up its first byte only, a real frame may start right after it.
+        stats_.skipped_bytes += 1;
+        drop_kept(1);
+      }
+    }
+
+    // Then work in the caller's memory.
+    while (!chunk.empty()) {
+      const auto start = std::find(chunk.begin(), chunk.end(), std::byte{magic_v2});
+      stats_.skipped_bytes += static_cast<std::size_t>(start - chunk.begin());
+      chunk = chunk.subspan(static_cast<std::size_t>(start - chunk.begin()));
+      if (chunk.empty()) {
+        return;
+      }
+      const Candidate c = examine(chunk);
+      if (c.verdict == Verdict::incomplete) {
+        // The whole rest is one unfinished candidate; it is shorter than a frame.
+        std::copy(chunk.begin(), chunk.end(), kept_bytes_.begin());
+        kept_ = chunk.size();
+        return;
+      }
+      if (c.verdict == Verdict::frame) {
+        deliver(chunk.first(c.size), c, on_frame);
+        chunk = chunk.subspan(c.size);
+      } else {
+        stats_.skipped_bytes += 1;
+        chunk = chunk.subspan(1);
+      }
+    }
+  }
+
+  // Tells the parser that the unfinished frame it is waiting for will not be completed: the
+  // datagram ended, or the line went quiet for too long. Frames that arrived whole behind a
+  // false start are delivered now; without this they wait until enough further bytes come.
+  template <class OnFrame>
+  constexpr void flush(OnFrame&& on_frame) {
+    while (kept_ != 0) {
+      const std::span<const std::byte> kept(kept_bytes_.data(), kept_);
+      const Candidate c = kept[0] == std::byte{magic_v2} ? examine(kept) : Candidate{Verdict::not_a_frame, 0, nullptr, {}};
+      if (c.verdict == Verdict::frame) {
+        deliver(kept.first(c.size), c, on_frame);
+        drop_kept(c.size);
+      } else {
+        stats_.skipped_bytes += 1;
+        drop_kept(1);
+      }
+    }
+  }
+
+  // Forgets an unfinished frame, for example after the link was reopened.
+  constexpr void reset() { kept_ = 0; }
+
+  constexpr const ParserStats& stats() const { return stats_; }
+
+ private:
+  enum class Verdict : std::uint8_t { frame, not_a_frame, incomplete };
+
+  struct Candidate {
+    Verdict verdict;
+    std::size_t size;     // frame: its size; incomplete: how many bytes are needed to go on
+    const Entry* entry;   // frame only
+    CrcStatus crc;        // frame only
+  };
+
+  // Judges the bytes at the start of `data`, which begins with the start byte.
+  constexpr Candidate examine(std::span<const std::byte> data) const {
+    constexpr std::size_t flags_end = 3;  // magic, length, incompat flags
+    if (data.size() < flags_end) {
+      return {Verdict::incomplete, flags_end, nullptr, {}};
+    }
+    const std::uint8_t payload_size = static_cast<std::uint8_t>(data[1]);
+    const std::uint8_t incompat = static_cast<std::uint8_t>(data[2]);
+    if ((incompat & ~iflag_known) != 0) {
+      return {Verdict::not_a_frame, 0, nullptr, {}};
+    }
+    const std::size_t size = header_layout(incompat).payload + payload_size + crc_size +
+                             ((incompat & iflag_signed) ? signature_size : 0);
+    if (data.size() < size) {
+      return {Verdict::incomplete, size, nullptr, {}};
+    }
+
+    const FrameView frame = *FrameView::from(data.first(size));
+    const Entry* const entry = table_.find(frame.message_id());
+    if (entry == nullptr) {
+      return {options_.deliver_unknown ? Verdict::frame : Verdict::not_a_frame, size, nullptr, CrcStatus::not_checked};
+    }
+    Crc crc;
+    crc.add(frame.crc_input());
+    crc.add(entry->crc_extra);
+    if (crc.value() == frame.crc()) {
+      return {Verdict::frame, size, entry, CrcStatus::good};
+    }
+    return {options_.deliver_bad_crc ? Verdict::frame : Verdict::not_a_frame, size, entry, CrcStatus::bad};
+  }
+
+  template <class OnFrame>
+  constexpr void deliver(std::span<const std::byte> bytes, const Candidate& c, OnFrame& on_frame) {
+    ++stats_.frames;
+    on_frame(Received{*FrameView::from(bytes), c.entry, c.crc});
+  }
+
+  constexpr void drop_kept(std::size_t count) {
+    std::copy(kept_bytes_.begin() + count, kept_bytes_.begin() + kept_, kept_bytes_.begin());
+    kept_ -= count;
+  }
+
+  Table table_;
+  ParserOptions options_;
+  ParserStats stats_;
+  std::size_t kept_ = 0;
+  std::array<std::byte, max_frame_size> kept_bytes_{};  // the start of an unfinished frame
+};
+
+}  // namespace mav

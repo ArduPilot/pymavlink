@@ -4,6 +4,7 @@
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
 xml=${1:?usage: run.sh <message_definitions/v1.0> [build dir]}
+xml=$(cd "$xml" && pwd)
 build=${2:-$(mktemp -d)}
 flags="-std=c++26 -freflection -Wall -Wextra -Wno-missing-field-initializers -I$here/include_v2.0 -I$here/test"
 
@@ -13,5 +14,7 @@ echo "static tests: ok"
 
 # Comparison with the C library generated from the same XML.
 (cd "$here/../../.." && python3 -m pymavlink.tools.mavgen --lang C --wire-protocol 2.0 -o "$build/c" "$xml/common.xml" >/dev/null)
-g++ $flags -O2 -Wno-address-of-packed-member -isystem "$build/c" "$here/test/interop_c.cpp" -o "$build/interop_c"
-"$build/interop_c"
+for t in interop_c parser_c; do
+    g++ $flags -O2 -Wno-address-of-packed-member -isystem "$build/c" "$here/test/$t.cpp" -o "$build/$t"
+    "$build/$t"
+done
