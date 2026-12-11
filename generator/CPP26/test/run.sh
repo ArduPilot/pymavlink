@@ -42,6 +42,11 @@ g++ -std=c++26 -freflection -Wall -Wextra -O2 -Wno-address-of-packed-member -I"$
     "$here/test/dialect_test.cpp" -o "$build/dialect_test"
 "$build/dialect_test"
 
+# The example: it must build and run.
+g++ -std=c++26 -freflection -Wall -Wextra -Wno-missing-field-initializers -O2 -I"$build/cpp26" "$here/test/example.cpp" -o "$build/example"
+"$build/example" >/dev/null
+echo "example: ok"
+
 # The whole common dialect against pymavlink, both directions.
 (cd "$here/../../.." && python3 -m pymavlink.tools.mavgen --lang Python3 --wire-protocol 2.0 -o "$build/py/common_dialect.py" "$xml/common.xml" >/dev/null)
 g++ -std=c++26 -freflection -Wall -Wextra -O1 -I"$build/cpp26" "$here/test/interop_py.cpp" -o "$build/interop_py"
