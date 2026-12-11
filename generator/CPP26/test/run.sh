@@ -1,0 +1,17 @@
+#!/bin/sh
+# Builds and runs the draft tests. Needs GCC 16 and the mavlink XML definitions.
+#   test/run.sh <dir with common.xml> [build dir]
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+xml=${1:?usage: run.sh <message_definitions/v1.0> [build dir]}
+build=${2:-$(mktemp -d)}
+flags="-std=c++26 -freflection -Wall -Wextra -Wno-missing-field-initializers -I$here/include_v2.0 -I$here/test"
+
+# Compile-time tests: passing means it compiles. Built as the firmware would build it.
+g++ $flags -fno-exceptions -fno-rtti -c "$here/test/static_test.cpp" -o "$build/static_test.o"
+echo "static tests: ok"
+
+# Comparison with the C library generated from the same XML.
+(cd "$here/../../.." && python3 -m pymavlink.tools.mavgen --lang C --wire-protocol 2.0 -o "$build/c" "$xml/common.xml" >/dev/null)
+g++ $flags -O2 -Wno-address-of-packed-member -isystem "$build/c" "$here/test/interop_c.cpp" -o "$build/interop_c"
+"$build/interop_c"
