@@ -70,7 +70,7 @@ int main() {
   parser.feed(bytes, [&](const mav::Received& received) {
     std::printf("router: frame from link 0 goes to links %#x\n", router.route(received.frame, received.entry, 0));
   });
-  HEARTBEAT beat{.type = MAV_TYPE::QUADROTOR, .autopilot = MAV_AUTOPILOT::PX4, .system_status = MAV_STATE::ACTIVE};
+  HEARTBEAT beat{.type = MAV_TYPE::QUADROTOR, .autopilot = MAV_AUTOPILOT::FLIX, .system_status = MAV_STATE::ACTIVE};
   const std::size_t beat_size = vehicle.encode(beat, wire);
   parser.feed(std::span(wire).first(beat_size), [&](const mav::Received& received) {
     std::printf("router: broadcast from link 2 goes to links %#x\n", router.route(received.frame, received.entry, 2));
