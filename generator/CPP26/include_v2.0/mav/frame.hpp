@@ -112,6 +112,16 @@ class FrameView {
 
   constexpr bool is_signed() const { return incompat_flags() & iflag_signed; }
 
+  // The two fields of the signature block that are sent in clear. Only for a signed frame.
+  constexpr std::uint8_t signature_link_id() const { return byte(bytes_.size() - signature_size); }
+  constexpr std::uint64_t signature_timestamp() const {
+    std::uint64_t timestamp = 0;
+    for (std::size_t i = 0; i < 6; ++i) {
+      timestamp |= static_cast<std::uint64_t>(byte(bytes_.size() - signature_size + 1 + i)) << (8 * i);
+    }
+    return timestamp;
+  }
+
  private:
   constexpr explicit FrameView(std::span<const std::byte> bytes) : bytes_(bytes) {}
 

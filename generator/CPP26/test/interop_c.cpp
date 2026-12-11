@@ -193,6 +193,82 @@ void one_round(Random& r) {
   }
 }
 
+// Signing: the same key, link ID and timestamp must give the same signed bytes; each side
+// must accept the other's frames once and refuse them the second time.
+void signed_rounds(Random& r) {
+  mav::SigningKey key;
+  for (std::byte& b : key) {
+    b = static_cast<std::byte>(r.next());
+  }
+  mavlink_signing_t c_tx{};
+  c_tx.flags = MAVLINK_SIGNING_FLAG_SIGN_OUTGOING;
+  c_tx.link_id = 5;
+  c_tx.timestamp = 123'456'789'012;
+  std::memcpy(c_tx.secret_key, key.data(), key.size());
+  mavlink_signing_t c_rx = c_tx;
+  c_rx.timestamp = c_tx.timestamp - 100;
+  mavlink_signing_streams_t c_streams{};
+  mavlink_get_channel_status(MAVLINK_COMM_0)->signing = &c_tx;
+  mavlink_get_channel_status(MAVLINK_COMM_1)->signing = &c_rx;
+  mavlink_get_channel_status(MAVLINK_COMM_1)->signing_streams = &c_streams;
+
+  mav::SigningLink tx{key, c_tx.link_id, c_tx.timestamp};
+  mav::SigningLink rx{key, 0, c_rx.timestamp};
+  mav::SigningStreams<> streams;
+
+  const auto c_accepts = [](const std::byte* bytes, std::size_t size) {
+    mavlink_message_t parsed{};
+    mavlink_status_t status{};
+    bool accepted = false;
+    for (std::size_t i = 0; i < size; ++i) {
+      accepted = mavlink_parse_char(MAVLINK_COMM_1, static_cast<std::uint8_t>(bytes[i]), &parsed, &status);
+    }
+    return accepted;
+  };
+
+  for (int i = 0; i < 20000; ++i) {
+    // A few senders, so that each one is seen many times.
+    const mav::Sender from{r.next() % 2 ? 70000u : 7u, static_cast<std::uint8_t>(r.next() % 3)};
+    const TIMESYNC m{.tc1 = r.value<std::int64_t>(), .ts1 = r.value<std::int64_t>(), .target_system = r.system_id(),
+                     .target_component = r.value<std::uint8_t>()};
+    const std::uint8_t seq = next_sequence();
+    mavlink_message_t c{};
+    mavlink_msg_timesync_pack(from.system, from.component, &c, m.tc1, m.ts1, m.target_system, m.target_component);
+    std::uint8_t c_bytes[MAVLINK_MAX_PACKET_LEN];
+    const std::size_t c_size = mavlink_msg_to_send_buffer(c_bytes, &c);
+
+    Buffer ours{};
+    const std::size_t size = mav::encode(m, from, seq, ours, &tx);
+    expect(size == c_size && std::memcmp(ours.data(), c_bytes, c_size) == 0, "signed bytes differ", "signing");
+    expect(tx.timestamp == c_tx.timestamp, "timestamps drifted apart", "signing");
+
+    // Ours through the C check: accepted once, then refused as a replay.
+    expect(c_accepts(ours.data(), size), "C refused our signed frame", "signing");
+    expect(!c_accepts(ours.data(), size), "C accepted a replay", "signing");
+
+    // The C frame through ours: the same.
+    const auto frame = mav::FrameView::from(std::as_bytes(std::span(c_bytes, c_size)));
+    expect(frame && streams.verify(*frame, rx) == mav::SignatureStatus::good, "we refused the C signed frame", "signing");
+    expect(frame && streams.verify(*frame, rx) == mav::SignatureStatus::replayed, "we accepted a replay", "signing");
+    expect(rx.timestamp == c_rx.timestamp, "receive timestamps drifted apart", "signing");
+
+    // One flipped bit anywhere is refused by both.
+    Buffer altered = ours;
+    altered[r.next() % size] ^= static_cast<std::byte>(1u << (r.next() % 8));
+    const auto altered_frame = mav::FrameView::from(std::span<const std::byte>(altered).first(size));
+    expect(!altered_frame || streams.verify(*altered_frame, rx) != mav::SignatureStatus::good ||
+               !mav::crc_ok(*altered_frame, mav::message_info<TIMESYNC>.crc_extra),
+           "we accepted an altered frame", "signing");
+    expect(!c_accepts(altered.data(), size), "C accepted an altered frame", "signing");
+    // Bring the C parser back in step after the altered bytes.
+    mavlink_reset_channel_status(MAVLINK_COMM_1);
+    mavlink_get_channel_status(MAVLINK_COMM_1)->signing = &c_rx;
+    mavlink_get_channel_status(MAVLINK_COMM_1)->signing_streams = &c_streams;
+  }
+  mavlink_get_channel_status(MAVLINK_COMM_0)->signing = nullptr;
+  mavlink_get_channel_status(MAVLINK_COMM_1)->signing = nullptr;
+}
+
 }  // namespace
 
 int main() {
@@ -200,6 +276,7 @@ int main() {
   for (int i = 0; i < 200000; ++i) {
     one_round(r);
   }
+  signed_rounds(r);
   std::printf("%ld checks, %d failures\n", checks, failures);
   return failures != 0;
 }

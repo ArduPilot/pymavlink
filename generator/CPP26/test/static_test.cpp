@@ -9,6 +9,9 @@
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
 #include "mav/parser.hpp"
+#include "mav/sha256.hpp"
+#include "mav/signing.hpp"
+#include <string_view>
 
 namespace {
 
@@ -146,6 +149,16 @@ constexpr PARAM_SET param_set() {
 static_assert(round_trips(param_set()));
 static_assert(encode(param_set()).frame().incompat_flags() == 0);  // 255 fits: no header target
 
+// Decoding into a caller's struct: the same result, and a wrong frame leaves it untouched.
+constexpr bool decodes_in_place() {
+  TIMESYNC out{.tc1 = 77};
+  if (mav::decode(encode(heartbeat).frame(), out) || out.tc1 != 77) {
+    return false;
+  }
+  return mav::decode(encode(wide_target).frame(), out) && mav::check::equal(out, wide_target);
+}
+static_assert(decodes_in_place());
+
 // Decoding the wrong message is an error, a too-small buffer encodes nothing.
 static_assert(!mav::decode<TIMESYNC>(encode(heartbeat).frame()));
 constexpr bool small_buffer_is_refused() {
@@ -226,6 +239,101 @@ constexpr bool every_cut_gives_the_same_frames() {
   return true;
 }
 static_assert(every_cut_gives_the_same_frames());
+
+// SHA-256 against known digests, around the block and padding boundaries.
+constexpr bool sha256_is(std::string_view text, std::size_t repeat, std::string_view hex) {
+  mav::Sha256 hash;
+  for (std::size_t i = 0; i < repeat; ++i) {
+    hash.update(std::span<const std::byte>{});  // empty pieces are fine
+    for (char c : text) {
+      const std::byte b{static_cast<unsigned char>(c)};
+      hash.update(std::span<const std::byte>(&b, 1));
+    }
+  }
+  const mav::Sha256::Digest digest = hash.finish();
+  constexpr std::string_view digits = "0123456789abcdef";
+  for (std::size_t i = 0; i < digest.size(); ++i) {
+    const auto value = static_cast<unsigned>(digest[i]);
+    if (hex[2 * i] != digits[value >> 4] || hex[2 * i + 1] != digits[value & 15]) {
+      return false;
+    }
+  }
+  return hex.size() == 64;
+}
+static_assert(sha256_is("", 0, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
+static_assert(sha256_is("abc", 1, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
+static_assert(sha256_is("a", 55, "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"));
+static_assert(sha256_is("a", 56, "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"));
+static_assert(sha256_is("a", 64, "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"));
+static_assert(sha256_is("a", 119, "31eba51c313a5c08226adf18d4a359cfdfd8d2e816b13f4af952f7ea6584dcfb"));
+static_assert(sha256_is("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 1,
+                        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"));
+
+// Signing.
+constexpr mav::SigningKey test_key() {
+  mav::SigningKey key{};
+  for (std::size_t i = 0; i < key.size(); ++i) {
+    key[i] = static_cast<std::byte>(i * 7 + 1);
+  }
+  return key;
+}
+
+template <class M>
+constexpr Encoded encode_signed(const M& msg, mav::SigningLink& link, mav::Sender from = {1, 1}) {
+  Encoded e;
+  e.size = mav::encode(msg, from, 7, e.bytes, &link);
+  return e;
+}
+
+constexpr bool signing_works() {
+  using enum mav::SignatureStatus;
+  mav::SigningLink sender{test_key(), 3, 1000};
+  mav::SigningLink receiver{test_key(), 0, 900};
+  mav::SigningStreams<2> streams;
+
+  const Encoded first = encode_signed(heartbeat, sender);
+  bool ok = first.size == 10 + 9 + 2 + 13 && first.frame().is_signed() && sender.timestamp == 1001;
+  ok = ok && first.frame().signature_link_id() == 3 && first.frame().signature_timestamp() == 1000;
+  ok = ok && mav::crc_ok(first.frame(), mav::message_info<HEARTBEAT>.crc_extra);  // the flag is under the CRC
+  ok = ok && mav::decode<HEARTBEAT>(first.frame()).has_value();
+
+  ok = ok && streams.verify(first.frame(), receiver) == good;
+  ok = ok && receiver.timestamp == 1000;                           // moved up to the sender's
+  ok = ok && streams.verify(first.frame(), receiver) == replayed;  // the same frame again
+  ok = ok && streams.verify(encode_signed(heartbeat, sender).frame(), receiver) == good;
+  ok = ok && streams.verify(encode(heartbeat).frame(), receiver) == unsigned_frame;
+
+  // One altered payload byte, and another key.
+  Encoded altered = encode_signed(heartbeat, sender);
+  altered.bytes[12] ^= std::byte{1};
+  ok = ok && streams.verify(altered.frame(), receiver) == bad;
+  mav::SigningLink stranger{{}, 3, 5000};
+  ok = ok && streams.verify(encode_signed(heartbeat, stranger).frame(), receiver) == bad;
+
+  // A sender not seen before: refused if far behind our time, or if the table is full.
+  receiver.timestamp = 100'000'000;
+  mav::SigningLink late{test_key(), 9, 100'000'000 - 6'000'001};
+  ok = ok && streams.verify(encode_signed(heartbeat, late).frame(), receiver) == too_old;
+  mav::SigningLink second{test_key(), 4, 100'000'000};
+  mav::SigningLink third{test_key(), 5, 100'000'000};
+  ok = ok && streams.verify(encode_signed(heartbeat, second).frame(), receiver) == good && streams.size() == 2;
+  ok = ok && streams.verify(encode_signed(heartbeat, third).frame(), receiver) == too_many_senders;
+  return ok;
+}
+static_assert(signing_works());
+
+// A signed frame goes through the parser like any other.
+constexpr bool parser_takes_signed_frames() {
+  mav::SigningLink sender{test_key(), 3, 1000};
+  const Encoded e = encode_signed(wide_target, sender, {70000, 2});
+  mav::Parser parser{table};
+  std::size_t found = 0;
+  parser.feed(std::span<const std::byte>(e.bytes).first(e.size), [&](const mav::Received& r) {
+    found += r.frame.is_signed() && r.crc == mav::CrcStatus::good && r.frame.bytes().size() == e.size;
+  });
+  return e.size == 17 + 18 + 2 + 13 && found == 1;
+}
+static_assert(parser_takes_signed_frames());
 
 }  // namespace
 

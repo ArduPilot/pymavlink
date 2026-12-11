@@ -1,0 +1,147 @@
+// MAVLink 2 message signing.
+//
+// A signed frame ends with 13 more bytes after the CRC: a link ID, a 48-bit timestamp and
+// the first 48 bits of SHA-256(key, frame up to and including the CRC, link ID, timestamp).
+// The timestamp counts units of 10 microseconds since 2015-01-01 UTC and must grow with every
+// frame sent on a link.
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+
+#include "frame.hpp"
+#include "sha256.hpp"
+
+namespace mav {
+
+using SigningKey = std::array<std::byte, 32>;
+
+// Signing state of one link, owned by the caller.
+struct SigningLink {
+  SigningKey key;
+  std::uint8_t link_id;
+  // The timestamp of the next frame to send. The library only ever moves it forward. The
+  // caller sets it from a clock (never below its current value) and must keep it across
+  // restarts, so that it never goes back.
+  std::uint64_t timestamp;
+};
+
+namespace detail {
+
+inline constexpr std::size_t signature_hash_size = 6;
+inline constexpr std::size_t signature_stamp_size = 7;  // link ID and timestamp, the hashed part of the block
+
+// The signature of a frame: `frame_and_stamp` is everything from the start byte up to and
+// including the link ID and timestamp that follow the CRC.
+constexpr std::array<std::byte, signature_hash_size> signature_of(const SigningKey& key,
+                                                                  std::span<const std::byte> frame_and_stamp) {
+  Sha256 hash;
+  hash.update(key);
+  hash.update(frame_and_stamp);
+  const Sha256::Digest digest = hash.finish();
+  std::array<std::byte, signature_hash_size> signature{};
+  for (std::size_t i = 0; i < signature.size(); ++i) {
+    signature[i] = digest[i];
+  }
+  return signature;
+}
+
+// Appends the signature block to an encoded frame of `size` bytes in `out`, whose header
+// already carries iflag_signed. Uses and advances the link's timestamp.
+constexpr void append_signature(std::span<std::byte> out, std::size_t size, SigningLink& link) {
+  out[size] = static_cast<std::byte>(link.link_id);
+  for (std::size_t i = 0; i < 6; ++i) {
+    out[size + 1 + i] = static_cast<std::byte>(link.timestamp >> (8 * i));
+  }
+  ++link.timestamp;
+  const auto signature = signature_of(link.key, out.first(size + signature_stamp_size));
+  for (std::size_t i = 0; i < signature.size(); ++i) {
+    out[size + signature_stamp_size + i] = signature[i];
+  }
+}
+
+}  // namespace detail
+
+enum class SignatureStatus : std::uint8_t {
+  good,
+  unsigned_frame,  // the frame has no signature
+  bad,             // signed with another key, or altered
+  replayed,        // timestamp not newer than the last one from the same sender
+  too_old,         // first frame from a sender, with a timestamp far behind ours
+  too_many_senders,
+};
+
+// The last timestamps seen from up to N senders on one link, to refuse replayed frames.
+// A sender is a (system, component, link ID) triple. Owned by the caller.
+template <std::size_t N = 16>
+class SigningStreams {
+ public:
+  // A new sender is refused if its timestamp is more than this behind ours: one minute.
+  static constexpr std::uint64_t max_lag = 60u * 100'000u;
+
+  // Checks the signature of `frame` and its timestamp. A frame that is accepted updates the
+  // sender's last timestamp, and moves the link's own timestamp up to it if it is ahead.
+  constexpr SignatureStatus verify(FrameView frame, SigningLink& link) {
+    if (!frame.is_signed()) {
+      return SignatureStatus::unsigned_frame;
+    }
+    const std::span<const std::byte> all = frame.bytes();
+    const std::size_t hash_at = all.size() - detail::signature_hash_size;
+    const auto expected = detail::signature_of(link.key, all.first(hash_at));
+    // Compare without stopping at the first difference, so that timing tells nothing.
+    std::byte difference{0};
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+      difference |= expected[i] ^ all[hash_at + i];
+    }
+    if (difference != std::byte{0}) {
+      return SignatureStatus::bad;
+    }
+
+    const Stream seen{frame.system_id(), frame.component_id(), frame.signature_link_id(), frame.signature_timestamp()};
+    Stream* stream = nullptr;
+    for (std::size_t i = 0; i < count_; ++i) {
+      if (streams_[i].system == seen.system && streams_[i].component == seen.component &&
+          streams_[i].link_id == seen.link_id) {
+        stream = &streams_[i];
+      }
+    }
+    if (stream != nullptr) {
+      if (seen.timestamp <= stream->timestamp) {
+        return SignatureStatus::replayed;
+      }
+    } else {
+      if (count_ == N) {
+        return SignatureStatus::too_many_senders;
+      }
+      if (seen.timestamp + max_lag < link.timestamp) {
+        return SignatureStatus::too_old;
+      }
+      stream = &streams_[count_++];
+    }
+    *stream = seen;
+    if (seen.timestamp > link.timestamp) {
+      link.timestamp = seen.timestamp;
+    }
+    return SignatureStatus::good;
+  }
+
+  constexpr std::size_t size() const { return count_; }
+
+  // Forgets all senders.
+  constexpr void clear() { count_ = 0; }
+
+ private:
+  struct Stream {
+    SystemId system;
+    ComponentId component;
+    std::uint8_t link_id;
+    std::uint64_t timestamp;
+  };
+
+  std::array<Stream, N> streams_{};
+  std::size_t count_ = 0;
+};
+
+}  // namespace mav

@@ -14,6 +14,7 @@
 #include "crc.hpp"
 #include "frame.hpp"
 #include "reflect.hpp"
+#include "signing.hpp"
 #include "types.hpp"
 
 namespace mav {
@@ -133,22 +134,24 @@ struct Sender {
   ComponentId component;
 };
 
-// The buffer size that is always enough for encode() of M (unsigned).
+// The buffer size that is always enough for encode() of M, signed or not.
 template <Message M>
-inline constexpr std::size_t max_encoded_size = max_header_size + message_info<M>.max_len + crc_size;
+inline constexpr std::size_t max_encoded_size =
+    max_header_size + message_info<M>.max_len + crc_size + signature_size;
 
 namespace detail {
 
-constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target) {
-  return static_cast<std::uint8_t>((source > 255 ? iflag_sysid32 : 0) | (target > 255 ? iflag_target32 : 0));
+constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target, bool is_signed) {
+  return static_cast<std::uint8_t>((source > 255 ? iflag_sysid32 : 0) | (target > 255 ? iflag_target32 : 0) |
+                                   (is_signed ? iflag_signed : 0));
 }
 
 // The part of encode() that is the same for every message, kept out of the template so that
 // it exists once (hence noinline: at -O2 the compiler would copy it into every message's
-// encoder). Expects the untrimmed payload already in place after the header.
-// Returns the frame size.
+// encoder). Expects the untrimmed payload already in place after the header. Signs the frame
+// if `signing` is given. Returns the frame size.
 [[gnu::noinline]] constexpr std::size_t finish_frame(std::span<std::byte> out, std::uint8_t incompat, const message& info, Sender from,
-                                   std::uint8_t sequence, SystemId target) {
+                                   std::uint8_t sequence, SystemId target, SigningLink* signing) {
   const HeaderLayout at = header_layout(incompat);
   // Trailing zero bytes are not sent, but at least one payload byte is.
   std::size_t size = info.max_len;
@@ -173,45 +176,41 @@ constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target) {
   crc.add(out.subspan(1, end - 1));
   crc.add(info.crc_extra);
   store_le(&out[end], 2, crc.value());
-  return end + crc_size;
+  if (signing == nullptr) {
+    return end + crc_size;
+  }
+  append_signature(out, end + crc_size, *signing);
+  return end + crc_size + signature_size;
 }
 
-// The part of decode() that is the same for every message: checks the message ID and copies
-// the payload to `out`, cutting it or padding it with zeros to out.size().
-[[gnu::noinline]] constexpr bool open_payload(FrameView frame, MessageId message_id, std::span<std::byte> out) {
-  if (frame.message_id() != message_id) {
-    return false;
-  }
-  const std::span<const std::byte> sent = frame.payload();
-  const std::size_t n = sent.size() < out.size() ? sent.size() : out.size();
+// Copies a payload that was sent short to `out` and fills the rest of `out` with zeros.
+// The same for every message, hence kept out of line.
+[[gnu::noinline]] constexpr void pad_payload(std::span<const std::byte> sent, std::span<std::byte> out) {
   if consteval {
-    for (std::size_t i = 0; i < n; ++i) {
-      out[i] = sent[i];
-    }
-    for (std::size_t i = n; i < out.size(); ++i) {
-      out[i] = std::byte{0};
+    for (std::size_t i = 0; i < out.size(); ++i) {
+      out[i] = i < sent.size() ? sent[i] : std::byte{0};
     }
   } else {
-    std::memcpy(out.data(), sent.data(), n);
-    std::memset(out.data() + n, 0, out.size() - n);
+    std::memcpy(out.data(), sent.data(), sent.size());
+    std::memset(out.data() + sent.size(), 0, out.size() - sent.size());
   }
-  return true;
 }
 
 }  // namespace detail
 
-// Encodes `msg` as one unsigned frame at the start of `out`.
-// Returns the frame size, or 0 if `out` is too small.
+// Encodes `msg` as one frame at the start of `out`, signed if `signing` is given.
+// Returns the frame size, or 0 if `out` is too small (max_encoded_size<M> always fits).
 template <Message M>
-constexpr std::size_t encode(const M& msg, Sender from, std::uint8_t sequence, std::span<std::byte> out) {
+constexpr std::size_t encode(const M& msg, Sender from, std::uint8_t sequence, std::span<std::byte> out,
+                             SigningLink* signing = nullptr) {
   const SystemId target = target_system_of(msg).value_or(0);
-  const std::uint8_t incompat = detail::incompat_flags_for(from.system, target);
+  const std::uint8_t incompat = detail::incompat_flags_for(from.system, target, signing != nullptr);
   const std::size_t header_size = header_layout(incompat).payload;
-  if (out.size() < header_size + message_info<M>.max_len + crc_size) {
+  if (out.size() < header_size + message_info<M>.max_len + crc_size + (signing ? signature_size : 0)) {
     return 0;
   }
   encode_payload(msg, out.data() + header_size);
-  return detail::finish_frame(out, incompat, message_info<M>, from, sequence, target);
+  return detail::finish_frame(out, incompat, message_info<M>, from, sequence, target, signing);
 }
 
 // True if the frame's CRC is right for a message with this CRC_EXTRA.
@@ -222,28 +221,46 @@ constexpr bool crc_ok(FrameView frame, std::uint8_t crc_extra) {
   return crc.value() == frame.crc();
 }
 
-enum class DecodeError : std::uint8_t {
-  wrong_message_id,
-};
-
-// Decodes the payload of `frame` as M. Missing trailing bytes read as zero; bytes beyond
-// what M knows (a newer sender's extensions) are ignored. The CRC is not checked here.
+// Decodes the payload of `frame` into `msg`. Returns false, leaving `msg` alone, if the
+// frame carries another message. Missing trailing bytes read as zero; bytes beyond what M
+// knows (a newer sender's extensions) are ignored. The CRC is not checked here.
 template <Message M>
-constexpr std::expected<M, DecodeError> decode(FrameView frame) {
-  std::array<std::byte, message_info<M>.max_len> payload;
-  if (!detail::open_payload(frame, id_of<M>, payload)) {
-    return std::unexpected(DecodeError::wrong_message_id);
+[[nodiscard]] constexpr bool decode(FrameView frame, M& msg) {
+  if (frame.message_id() != id_of<M>) {
+    return false;
+  }
+  // Read straight from the frame when all of the payload is there; otherwise from a
+  // zero-padded copy.
+  std::span<const std::byte> sent = frame.payload();
+  std::array<std::byte, message_info<M>.max_len> padded;
+  const std::byte* payload = sent.data();
+  if (sent.size() < message_info<M>.max_len) {
+    detail::pad_payload(sent, padded);
+    payload = padded.data();
   }
 
-  M msg{};
   template for (constexpr std::meta::info field : detail::fields(^^M)) {
     constexpr std::size_t at = detail::annotation<wire>(field).offset;
     if constexpr (detail::has_annotation<target_system_t>(field)) {
       // The header target, when present, overrides the payload byte.
       msg.[:field:] = frame.header_target().value_or(static_cast<std::uint8_t>(payload[at]));
     } else {
-      detail::get(payload.data() + at, msg.[:field:]);
+      detail::get(payload + at, msg.[:field:]);
     }
+  }
+  return true;
+}
+
+enum class DecodeError : std::uint8_t {
+  wrong_message_id,
+};
+
+// The same, returning the message. Convenient; the form above avoids a copy of the struct.
+template <Message M>
+constexpr std::expected<M, DecodeError> decode(FrameView frame) {
+  M msg{};
+  if (!decode(frame, msg)) {
+    return std::unexpected(DecodeError::wrong_message_id);
   }
   return msg;
 }
