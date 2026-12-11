@@ -14,6 +14,7 @@
 #include "mav/parser.hpp"
 #include "mav/raw.hpp"
 #include "mav/router.hpp"
+#include "mav/sequence.hpp"
 #include "mav/sha256.hpp"
 #include "mav/signing.hpp"
 #include "mav/text.hpp"
@@ -841,6 +842,42 @@ constexpr bool bad_parts_do_not_join() {
   return ok && mav::join_frame(parts, out) == 0;
 }
 static_assert(bad_parts_do_not_join());
+
+// Sequence numbers: gaps are losses, a number at or behind the last one is out of order,
+// every sender has its own count, and the numbers wrap at 256.
+constexpr bool sequence_numbers_are_followed() {
+  mav::SequenceTracker<2> tracker;
+  const mav::Address a{1, 1};
+  const mav::Address b{70000, 2};
+  bool ok = tracker.note(a, 250) == 0 && tracker.note(a, 251) == 0;  // the first frame is no loss
+  ok = ok && tracker.note(b, 7) == 0 && tracker.note(a, 254) == 2;   // 252 and 253 are missing
+  ok = ok && tracker.note(a, 1) == 2;                                // 255 and 0, across the wrap
+  ok = ok && tracker.note(a, 1) == 0 && tracker.note(a, 0) == 0;     // twice, and late
+  ok = ok && tracker.note(b, 8) == 0 && tracker.note(a, 2) == 0;
+  ok = ok && tracker.note({9, 9}, 100) == 0 && tracker.note({9, 9}, 200) == 0;  // no room: only counted
+  const mav::SequenceStats total = tracker.total();
+  ok = ok && total.received == 11 && total.lost == 4 && total.out_of_order == 2 && tracker.senders().size() == 2;
+  ok = ok && tracker.senders()[0].stats.received == 7 && tracker.senders()[0].stats.lost == 4 &&
+       tracker.senders()[1].source == b && tracker.senders()[1].stats.received == 2 && tracker.senders()[1].last == 8;
+  // Straight from a frame: this one has sequence 7, which is behind the 8 of its sender.
+  return ok && tracker.note(encode(heartbeat, b).frame()) == 0 && tracker.total().out_of_order == 3;
+}
+static_assert(sequence_numbers_are_followed());
+
+// The parser counts complete frames of a known message that fail the CRC, delivered or not.
+constexpr bool crc_errors_are_counted(bool deliver) {
+  Stream s;
+  s.add(heartbeat);
+  s.add(status_text());
+  s.bytes[12] ^= std::byte{1};  // in the payload of the first frame
+  s.add(heartbeat);
+  mav::Parser parser{table, {.deliver_bad_crc = deliver}};
+  std::size_t bad = 0;
+  parser.feed(std::span<const std::byte>(s.bytes).first(s.size),
+              [&](const mav::Received& r) { bad += r.crc == mav::CrcStatus::bad; });
+  return parser.stats().crc_errors == 1 && parser.stats().frames == (deliver ? 3u : 2u) && bad == (deliver ? 1u : 0u);
+}
+static_assert(crc_errors_are_counted(false) && crc_errors_are_counted(true));
 
 }  // namespace
 

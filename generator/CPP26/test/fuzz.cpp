@@ -40,6 +40,7 @@
 #include "mav/parser.hpp"
 #include "mav/raw.hpp"
 #include "mav/router.hpp"
+#include "mav/sequence.hpp"
 #include "mav/signing.hpp"
 #include "mav/text.hpp"
 #include "mav/visit.hpp"
@@ -297,11 +298,14 @@ void run(std::span<const std::uint8_t> data) {
   const Result whole = receive(stream, options, signing, 0);
   const Result pieces = receive(stream, options, signing, cut | 1);
   check(whole.seen == pieces.seen, "the frames found depend on how the stream is cut");
-  check(whole.stats.frames == pieces.stats.frames && whole.stats.skipped_bytes == pieces.stats.skipped_bytes,
+  check(whole.stats.frames == pieces.stats.frames && whole.stats.skipped_bytes == pieces.stats.skipped_bytes &&
+            whole.stats.crc_errors == pieces.stats.crc_errors,
         "the counters depend on how the stream is cut");
 
   mav::Router<64> router{all_links};
+  mav::SequenceTracker<4> tracker;
   std::size_t delivered = 0;
+  std::size_t bad = 0;
   for (const Seen& seen : whole.seen) {
     const auto frame = mav::FrameView::from(seen.bytes);
     check(frame.has_value(), "a delivered frame is not a frame");
@@ -317,6 +321,7 @@ void run(std::span<const std::uint8_t> data) {
     check(seen.crc == crc, "a delivered frame has the wrong CRC status");
     check(entry || options.deliver_unknown, "an unknown message was delivered without being asked for");
     check(crc != mav::CrcStatus::bad || options.deliver_bad_crc, "a bad CRC was delivered without being asked for");
+    bad += crc == mav::CrcStatus::bad;
 
     // Taken apart and put together, it is the same frame.
     std::array<std::byte, mav::max_frame_size> joined{};
@@ -336,6 +341,7 @@ void run(std::span<const std::uint8_t> data) {
       check_message(*frame);
     }
     if (crc != mav::CrcStatus::bad) {
+      tracker.note(*frame);
       const unsigned link = frame->sequence() % 8;
       const mav::LinkMask to = router.route(*frame, entry, link);
       check((to & ~all_links) == 0 && (to & (mav::LinkMask{1} << link)) == 0, "the router chose a link it must not");
@@ -345,6 +351,10 @@ void run(std::span<const std::uint8_t> data) {
     }
   }
   check(whole.stats.frames == whole.seen.size(), "the frame counter is wrong");
+  check(whole.stats.crc_errors >= bad && (options.deliver_bad_crc ? whole.stats.crc_errors == bad : bad == 0),
+        "the CRC error counter is wrong");
+  check(tracker.total().received == whole.seen.size() - bad && tracker.senders().size() <= 4,
+        "the sequence tracker lost count of the frames");
   check(whole.stats.skipped_bytes + delivered == stream.size(), "the bytes are not all accounted for");
 }
 

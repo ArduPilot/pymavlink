@@ -95,6 +95,7 @@ struct [[=mav::message{.id = 111, .crc_extra = 34, .min_len = 16, .max_len = 18}
 | `mav/features.hpp` | `has_message`, `has_field`, `set<"name">`, `get_or<"name">`, ... |
 | `mav/param.hpp` | parameter values in the float of `PARAM_VALUE` / `PARAM_SET` |
 | `mav/raw.hpp` | `encode_raw`: a frame from payload bytes; `split_frame`, `join_frame`: a frame as its parts and back |
+| `mav/sequence.hpp` | `SequenceTracker`: frames lost and out of order, per sender, from the sequence numbers |
 | `mav/visit.hpp` | `visit`: decode a frame whose message type is known only at run time |
 | `mav/text.hpp` | optional: `to_json`, `to_yaml`, `enumerator_name`, `message_name`, for logs |
 | `mav/frame.hpp` | `FrameView`: a frame as its bytes, header fields read on demand |
@@ -215,7 +216,7 @@ The `cpp26-tests` job of `.github/workflows/test.yml` runs it on Ubuntu 26.10 wi
 
 | Test | What it shows |
 | --- | --- |
-| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, text, annotations against reflection |
+| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, sequence numbers, text, annotations against reflection |
 | `interop_c.cpp` | random messages against the generated C library: same bytes, each side parses the other; signed frames; parameter union |
 | `parser_c.cpp` | random noisy streams: every undamaged frame is found, compared with a reference scan and the C parser |
 | `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each |

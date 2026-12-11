@@ -70,6 +70,9 @@ struct ParserOptions {
 struct ParserStats {
   std::uint32_t frames = 0;         ///< Frames delivered.
   std::uint32_t skipped_bytes = 0;  ///< Bytes that were not part of any delivered frame.
+  /// Complete frames of a known message with a wrong CRC, delivered or not. On a clean link
+  /// these are damaged frames; in noise, bytes that happened to look like a frame.
+  std::uint32_t crc_errors = 0;
 };
 
 /// Finds frames in a byte stream. One per link, about 330 bytes: the size of one frame, to
@@ -179,7 +182,7 @@ class Parser {
   };
 
   // Judges the bytes at the start of `data`, which begins with the start byte.
-  constexpr Candidate examine(std::span<const std::byte> data) const {
+  constexpr Candidate examine(std::span<const std::byte> data) {
     constexpr std::size_t flags_end = 3;  // magic, length, incompat flags
     if (data.size() < flags_end) {
       return {Verdict::incomplete, flags_end, nullptr, {}};
@@ -206,6 +209,7 @@ class Parser {
     if (crc.value() == frame.crc()) {
       return {Verdict::frame, size, entry, CrcStatus::good};
     }
+    ++stats_.crc_errors;
     return {options_.deliver_bad_crc ? Verdict::frame : Verdict::not_a_frame, size, entry, CrcStatus::bad};
   }
 
