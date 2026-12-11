@@ -38,6 +38,7 @@
 #include "mav/codec.hpp"
 #include "mav/crc.hpp"
 #include "mav/parser.hpp"
+#include "mav/raw.hpp"
 #include "mav/router.hpp"
 #include "mav/signing.hpp"
 #include "mav/text.hpp"
@@ -316,6 +317,12 @@ void run(std::span<const std::uint8_t> data) {
     check(seen.crc == crc, "a delivered frame has the wrong CRC status");
     check(entry || options.deliver_unknown, "an unknown message was delivered without being asked for");
     check(crc != mav::CrcStatus::bad || options.deliver_bad_crc, "a bad CRC was delivered without being asked for");
+
+    // Taken apart and put together, it is the same frame.
+    std::array<std::byte, mav::max_frame_size> joined{};
+    const std::size_t joined_size = mav::join_frame(mav::split_frame(*frame), joined);
+    check(joined_size == seen.bytes.size() && std::equal(seen.bytes.begin(), seen.bytes.end(), joined.begin()),
+          "split and join change the frame");
 
     using Status = mav::SignatureStatus;
     if (!signing || crc == mav::CrcStatus::bad) {

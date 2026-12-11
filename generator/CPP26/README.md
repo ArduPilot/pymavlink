@@ -94,6 +94,7 @@ struct [[=mav::message{.id = 111, .crc_extra = 34, .min_len = 16, .max_len = 18}
 | `mav/address.hpp` | `target`, `set_target`, `source_of`, `target_of` |
 | `mav/features.hpp` | `has_message`, `has_field`, `set<"name">`, `get_or<"name">`, ... |
 | `mav/param.hpp` | parameter values in the float of `PARAM_VALUE` / `PARAM_SET` |
+| `mav/raw.hpp` | `encode_raw`: a frame from payload bytes; `split_frame`, `join_frame`: a frame as its parts and back |
 | `mav/visit.hpp` | `visit`: decode a frame whose message type is known only at run time |
 | `mav/text.hpp` | optional: `to_json`, `to_yaml`, `enumerator_name`, `message_name`, for logs |
 | `mav/frame.hpp` | `FrameView`: a frame as its bytes, header fields read on demand |
@@ -180,6 +181,12 @@ The code that runs may differ from the code the compiler evaluates in three plac
 `memcpy` for scalars, the CRC tables, the SHA instructions), and each of these is compared
 with its compile-time twin by a test.
 
+**Frames without structs.** A bridge that carries messages in a form of its own has payload
+bytes, or a frame already taken apart, and no message type. `mav::encode_raw()` makes a
+frame from a payload the way `encode()` does; `mav::split_frame()` and `mav::join_frame()`
+turn a frame into its parts and back without computing anything, so the checksum and the
+signature of a forwarded frame stay as they were.
+
 **Text for logs is optional and written by reflection.** `mav/text.hpp` writes any message
 as JSON (one line) or YAML (one list item), with enums and flags by name. Nothing else
 includes it. With `mav::visit` a logger handles every message of a dialect in three lines:
@@ -208,7 +215,7 @@ The `cpp26-tests` job of `.github/workflows/test.yml` runs it on Ubuntu 26.10 wi
 
 | Test | What it shows |
 | --- | --- |
-| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, annotations against reflection |
+| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, text, annotations against reflection |
 | `interop_c.cpp` | random messages against the generated C library: same bytes, each side parses the other; signed frames; parameter union |
 | `parser_c.cpp` | random noisy streams: every undamaged frame is found, compared with a reference scan and the C parser |
 | `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each |

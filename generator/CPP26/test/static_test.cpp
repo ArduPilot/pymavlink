@@ -12,6 +12,7 @@
 #include "mav/features.hpp"
 #include "mav/param.hpp"
 #include "mav/parser.hpp"
+#include "mav/raw.hpp"
 #include "mav/router.hpp"
 #include "mav/sha256.hpp"
 #include "mav/signing.hpp"
@@ -760,6 +761,86 @@ constexpr bool visit_refuses_an_unknown_message() {
   return !mav::visit<^^mavlink::common>(e.frame(), [&](const auto&) { called = true; }) && !called;
 }
 static_assert(visit_refuses_an_unknown_message());
+
+// Raw frames. From payload bytes, the same frame as from the struct.
+template <class M>
+constexpr Encoded encode_from_payload(const M& msg, mav::Address from = {1, 1}, mav::SigningLink* signing = nullptr) {
+  std::array<std::byte, mav::max_payload_size> payload{};
+  mav::encode_payload(msg, payload.data());
+  Encoded e;
+  e.size = mav::encode_raw(mav::entry_of<M>, std::span<const std::byte>(payload).first(mav::message_info<M>.max_len),
+                           from, 7, e.bytes, signing);
+  return e;
+}
+static_assert(encode_from_payload(heartbeat).bytes == encode(heartbeat).bytes);
+static_assert(encode_from_payload(status_text(), {70000, 2}).bytes == encode(status_text(), {70000, 2}).bytes);
+static_assert(encode_from_payload(param_set()).size == encode(param_set()).size);
+
+constexpr bool raw_frames_are_signed_alike() {
+  mav::SigningLink first{test_key(), 3, 1000};
+  mav::SigningLink second = first;
+  return encode_from_payload(heartbeat, {1, 1}, &first).bytes == encode_signed(heartbeat, second).bytes;
+}
+static_assert(raw_frames_are_signed_alike());
+
+// Addressed while encoding: the target goes into the payload, or into the header if it is wide,
+// also when the payload given was cut before the target bytes.
+constexpr bool raw_frames_are_addressed() {
+  std::array<std::byte, 18> payload{};
+  mav::encode_payload(TIMESYNC{.tc1 = 1, .ts1 = 2}, payload.data());
+  Encoded whole;
+  Encoded cut;
+  whole.size = mav::encode_raw_to({100000, 9}, mav::entry_of<TIMESYNC>, payload, {1, 1}, 7, whole.bytes);
+  cut.size = mav::encode_raw_to({100000, 9}, mav::entry_of<TIMESYNC>, std::span<const std::byte>(payload).first(9),
+                                {1, 1}, 7, cut.bytes);
+  return whole.bytes == encode(wide_target).bytes && cut.bytes == whole.bytes && cut.size == whole.size &&
+         mav::encode_raw_to({1, 1}, mav::entry_of<HEARTBEAT>, payload, {1, 1}, 7, whole.bytes) == 0;
+}
+static_assert(raw_frames_are_addressed());
+
+// A payload longer than the message is known to be is sent as it is; an empty one as one zero.
+constexpr bool raw_payload_is_kept() {
+  constexpr std::array<std::byte, 12> longer{std::byte{1}, std::byte{2}, {}, {}, {}, {},
+                                             {},           {},           {}, {}, {}, std::byte{9}};
+  Encoded e;
+  e.size = mav::encode_raw(mav::entry_of<HEARTBEAT>, longer, {1, 1}, 7, e.bytes);
+  bool ok = e.frame().payload_size() == 12 && e.frame().payload()[11] == std::byte{9} &&
+            mav::crc_ok(e.frame(), mav::entry_of<HEARTBEAT>.crc_extra);
+  e.size = mav::encode_raw(mav::MessageId{3}, 77, {}, {1, 1}, 7, e.bytes);
+  ok = ok && e.frame().payload_size() == 1 && mav::crc_ok(e.frame(), 77);
+  std::array<std::byte, 300> too_long{};
+  return ok && mav::encode_raw(mav::entry_of<HEARTBEAT>, too_long, {1, 1}, 7, e.bytes) == 0;
+}
+static_assert(raw_payload_is_kept());
+
+// A frame taken apart and put together is the same frame, signature and all.
+constexpr bool joins_to_the_same(const Encoded& e) {
+  Encoded again;
+  again.size = mav::join_frame(mav::split_frame(e.frame()), again.bytes);
+  return again.size == e.size && again.bytes == e.bytes;
+}
+constexpr bool split_frames_join() {
+  mav::SigningLink link{test_key(), 3, 1000};
+  return joins_to_the_same(encode(heartbeat)) && joins_to_the_same(encode(wide_target, {70000, 2})) &&
+         joins_to_the_same(encode_signed(status_text(), link));
+}
+static_assert(split_frames_join());
+
+constexpr bool bad_parts_do_not_join() {
+  const Encoded e = encode(heartbeat);
+  std::array<std::byte, mav::max_frame_size> out{};
+  mav::FrameParts parts = mav::split_frame(e.frame());
+  bool ok = mav::join_frame(parts, std::span(out).first(e.size - 1)) == 0;  // no room
+  parts.system = 300;                                                       // does not fit one byte
+  ok = ok && mav::join_frame(parts, out) == 0;
+  parts.incompat_flags = mav::iflag_sysid32;
+  ok = ok && mav::join_frame(parts, out) == e.size + 3;
+  parts.incompat_flags = mav::iflag_signed;  // and no signature given
+  ok = ok && mav::join_frame(parts, out) == 0;
+  parts.incompat_flags = 0x10;  // a flag nobody knows
+  return ok && mav::join_frame(parts, out) == 0;
+}
+static_assert(bad_parts_do_not_join());
 
 }  // namespace
 
