@@ -25,7 +25,7 @@ valgrindprogs: testmav2.0_${TESTPROTOCOL} testmav1.0_${TESTPROTOCOL}
 	valgrind -q ./testmav1.0_${TESTPROTOCOL}
 
 clean:
-	rm -rf *.o *~ testmav1.0* testmav2.0* sha256_test test_issues test_diagnostics test_diagnostics_be test_testsuite_diagnostics
+	rm -rf *.o *~ testmav1.0* testmav2.0* sha256_test test_issues test_diagnostics test_diagnostics_be test_testsuite_diagnostics test_string_helpers_c99 test_string_helpers_c11 test_string_helpers_cxx11 test_string_helpers_sep test_string_helpers_neg_c.log test_string_helpers_neg_cxx.log
 
 testmav1.0_${TESTPROTOCOL}: testmav.c $(COMMON)
 	$(CC) $(CFLAGS) -I../../include_v1.0 -I../../include_v1.0/${TESTPROTOCOL} -o $@ testmav.c
@@ -78,3 +78,26 @@ test_diagnostics_positive: test_diagnostics_positive.c check_diagnostics_fire.sh
 test_testsuite_diagnostics: test_testsuite_diagnostics.c testmav.c ../../include_v2.0/wip_deprecated_superseded/mavlink.h
 	$(CC) $(CFLAGS) -I../../include_v2.0 -I../../include_v2.0/wip_deprecated_superseded -o $@ test_testsuite_diagnostics.c
 	./$@
+
+# the string field helpers in protocol.h, built as C99, C11, C++11, and
+# C++11 with the helpers compiled once (MAVLINK_SEPARATE_HELPERS); -Wvla
+# checks MAVLINK_STRING never declares a variable-length array.  Passing a
+# pointer where a field is expected must fail to compile, with the helpers'
+# own diagnostic rather than some unrelated error (matching only the wording
+# gcc and clang share: clang omits the argument list g++ prints).
+STRING_HELPERS_FLAGS = $(CFLAGS) -Wextra -Wvla -I../../include_v2.0 -I../../include_v2.0/common
+
+.PHONY: test_string_helpers
+test_string_helpers: test_string_helpers.c test_string_helpers_sep.c
+	$(CC) $(STRING_HELPERS_FLAGS) -std=c99 -o $@_c99 test_string_helpers.c
+	./$@_c99
+	$(CC) $(STRING_HELPERS_FLAGS) -std=c11 -o $@_c11 test_string_helpers.c
+	./$@_c11
+	$(CXX) $(STRING_HELPERS_FLAGS) -x c++ -std=c++11 -o $@_cxx11 test_string_helpers.c
+	./$@_cxx11
+	$(CXX) $(STRING_HELPERS_FLAGS) -x c++ -std=c++11 -DMAVLINK_SEPARATE_HELPERS -o $@_sep test_string_helpers.c test_string_helpers_sep.c
+	./$@_sep
+	! LC_ALL=C $(CC) $(STRING_HELPERS_FLAGS) -std=c11 -DTEST_STRING_POINTER_MUST_FAIL -c -o /dev/null test_string_helpers.c > $@_neg_c.log 2>&1
+	grep -q _mav_string_field_must_be_an_array $@_neg_c.log
+	! LC_ALL=C $(CXX) $(STRING_HELPERS_FLAGS) -x c++ -std=c++11 -DTEST_STRING_POINTER_MUST_FAIL -c -o /dev/null test_string_helpers.c > $@_neg_cxx.log 2>&1
+	grep -q "no matching function for call to '_mav_string_len" $@_neg_cxx.log
