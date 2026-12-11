@@ -19,6 +19,10 @@ for t in interop_c parser_c; do
     "$build/$t"
 done
 
+# The CRC: the code that runs against the code the compiler evaluates.
+g++ $flags -O2 -fconstexpr-ops-limit=1000000000 "$here/test/crc_test.cpp" -o "$build/crc_test"
+"$build/crc_test"
+
 # SHA-256: the code that runs against the code the compiler evaluates. Built once as plain
 # code and, if this CPU has the SHA instructions, once more using them.
 g++ $flags -O2 -fconstexpr-ops-limit=1000000000 "$here/test/sha256_test.cpp" -o "$build/sha256_test"
