@@ -546,6 +546,25 @@ static void test_sysid32_send(void)
 #endif // MAVLINK_USE_CONVENIENCE_FUNCTIONS
 
 #ifdef MAVLINK_SIGNING_FLAG_SIGN_OUTGOING
+static void resign_bad_crc_frame(uint8_t *buf, uint16_t len, uint16_t payload_len,
+                                 const mavlink_signing_t *signing)
+{
+    const uint16_t header_len = len-payload_len-2-MAVLINK_SIGNATURE_BLOCK_LEN;
+    const uint16_t crc_offset = header_len+payload_len;
+    const uint16_t signature_offset = crc_offset+2;
+    mavlink_sha256_ctx ctx;
+    uint8_t signature[6];
+
+    mavlink_sha256_init(&ctx);
+    mavlink_sha256_update(&ctx, signing->secret_key, sizeof(signing->secret_key));
+    mavlink_sha256_update(&ctx, buf, header_len);
+    mavlink_sha256_update(&ctx, &buf[header_len], payload_len);
+    mavlink_sha256_update(&ctx, &buf[crc_offset], 2);
+    mavlink_sha256_update(&ctx, &buf[signature_offset], 7);
+    mavlink_sha256_final_48(&ctx, signature);
+    memcpy(&buf[signature_offset+7], signature, sizeof(signature));
+}
+
 static void test_sysid32_signing(void)
 {
     const mavlink_msg_entry_t *entry = mavlink_get_msg_entry(MAVLINK_MSG_ID_COMMAND_LONG);
@@ -586,8 +605,32 @@ static void test_sysid32_signing(void)
 
     // corrupting an extended header byte must give a CRC failure
     buf[7] ^= 0x40; // high byte of the 32 bit sysid
+    resign_bad_crc_frame(buf, len, msg.len, &tx_signing);
+    memset(&rx_streams, 0, sizeof(rx_streams));
+    mavlink_message_t rxmsg;
+    mavlink_status_t rstatus;
+    mavlink_status_t status_out;
+    memset(&rxmsg, 0, sizeof(rxmsg));
+    memset(&rstatus, 0, sizeof(rstatus));
+    memset(&status_out, 0, sizeof(status_out));
+    rstatus.signing = &rx_signing;
+    rstatus.signing_streams = &rx_streams;
+    uint8_t framing = MAVLINK_FRAMING_INCOMPLETE;
+    for (uint16_t i=0; i<len; i++) {
+        framing = mavlink_frame_char_buffer(&rxmsg, &rstatus, buf[i], &rmsg, &status_out);
+        if (i == len-MAVLINK_SIGNATURE_BLOCK_LEN-1) {
+            assert(framing == MAVLINK_FRAMING_INCOMPLETE);
+        }
+    }
+    assert(framing == MAVLINK_FRAMING_BAD_CRC);
     memset(&rx_streams, 0, sizeof(rx_streams));
     assert(parse_buffer(buf, len, &rmsg, &rx_signing, &rx_streams) == MAVLINK_FRAMING_BAD_CRC);
+
+    // a bad CRC and bad signature must give a signature failure
+    buf[len-1] ^= 0x40;
+    memset(&rx_streams, 0, sizeof(rx_streams));
+    assert(parse_buffer(buf, len, &rmsg, &rx_signing, &rx_streams) == MAVLINK_FRAMING_BAD_SIGNATURE);
+    buf[len-1] ^= 0x40;
     buf[7] ^= 0x40;
 
     // corrupting the signature must give a signature failure
@@ -595,6 +638,16 @@ static void test_sysid32_signing(void)
     memset(&rx_streams, 0, sizeof(rx_streams));
     assert(parse_buffer(buf, len, &rmsg, &rx_signing, &rx_streams) == MAVLINK_FRAMING_BAD_SIGNATURE);
     buf[len-1] ^= 0x40;
+
+    // unsigned bad CRC frames must give a signature failure
+    tx_signing.flags = 0;
+    mavlink_msg_command_long_pack_status(0x0A000001UL, 11, &status, &msg, 0x0A000002UL, 250, 300, 1,
+                                         1.0f, 2.0f, 3.0f, 4.0f, 5.0f, 6.0f, 7.0f);
+    assert(msg.incompat_flags == (MAVLINK_IFLAG_SYSID32|MAVLINK_IFLAG_TARGET32));
+    const uint16_t unsigned_len = mavlink_msg_to_send_buffer(buf, &msg);
+    buf[7] ^= 0x40;
+    memset(&rx_streams, 0, sizeof(rx_streams));
+    assert(parse_buffer(buf, unsigned_len, &rmsg, &rx_signing, &rx_streams) == MAVLINK_FRAMING_BAD_SIGNATURE);
 
     printf("32 bit sysid signing OK\n");
 }
