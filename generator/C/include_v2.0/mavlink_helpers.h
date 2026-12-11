@@ -526,7 +526,7 @@ MAVLINK_HELPER uint16_t mavlink_msg_to_send_buffer(uint8_t *buf, const mavlink_m
 {
 	uint8_t signature_len;
 	uint8_t *ck;
-        uint8_t length = msg->len;
+        const uint8_t length = msg->len;
         const uint8_t header_len = mavlink_header_to_send_buffer(buf, msg);
         if (header_len == 0) {
                 // unrepresentable (32 bit IDs in a MAVLink1 message)
@@ -536,8 +536,11 @@ MAVLINK_HELPER uint16_t mavlink_msg_to_send_buffer(uint8_t *buf, const mavlink_m
 	if (msg->magic == MAVLINK_STX_MAVLINK1) {
 		signature_len = 0;
 	} else {
-		length = _mav_trim_payload(_MAV_PAYLOAD(msg), length);
-		buf[1] = length;
+		// msg->len and msg->checksum describe the same wire form. A frame we
+		// received may carry untrimmed trailing zero bytes and its checksum
+		// covers them, so trimming the payload here would emit a length byte
+		// that no longer matches the checksum. Messages we build are already
+		// trimmed by mavlink_finalize_message*().
 		signature_len = (msg->incompat_flags & MAVLINK_IFLAG_SIGNED)?MAVLINK_SIGNATURE_BLOCK_LEN:0;
 	}
 	memcpy(&buf[header_len], _MAV_PAYLOAD(msg), length);
