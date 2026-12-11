@@ -15,6 +15,7 @@
 #include "common_sample.hpp"
 #include "mav/check.hpp"
 #include "mav/codec.hpp"
+#include "mav/param.hpp"
 
 namespace {
 
@@ -283,6 +284,36 @@ void signed_rounds(Random& r) {
   mavlink_get_channel_status(MAVLINK_COMM_1)->signing = nullptr;
 }
 
+// Parameter values: the bytewise form against the C library's mavlink_param_union_t.
+template <class T>
+void param_round(Random& r, T mavlink_param_union_t::* member, std::uint8_t c_type) {
+  const T value = r.value<T>();
+  mavlink_param_union_t c{};
+  c.*member = value;
+  c.type = c_type;
+  PARAM_SET msg{};
+  mav::set_param(msg, value, mav::ParamEncoding::bytewise);
+  expect(std::memcmp(&msg.param_value, &c.param_float, 4) == 0, "bytewise float differs from the C union", "param");
+  expect(static_cast<std::uint8_t>(msg.param_type) == c_type, "param type differs", "param");
+  // And back from what C put there.
+  PARAM_SET from_c{};
+  std::memcpy(&from_c.param_value, &c.param_float, 4);
+  from_c.param_type = static_cast<mc::MAV_PARAM_TYPE>(c_type);
+  const auto back = mav::get_param(from_c, mav::ParamEncoding::bytewise);
+  expect(back && std::holds_alternative<T>(*back) && std::get<T>(*back) == value, "value read back differs", "param");
+}
+
+void param_rounds(Random& r) {
+  for (int i = 0; i < 10000; ++i) {
+    param_round(r, &mavlink_param_union_t::param_uint8, MAV_PARAM_TYPE_UINT8);
+    param_round(r, &mavlink_param_union_t::param_int8, MAV_PARAM_TYPE_INT8);
+    param_round(r, &mavlink_param_union_t::param_uint16, MAV_PARAM_TYPE_UINT16);
+    param_round(r, &mavlink_param_union_t::param_int16, MAV_PARAM_TYPE_INT16);
+    param_round(r, &mavlink_param_union_t::param_uint32, MAV_PARAM_TYPE_UINT32);
+    param_round(r, &mavlink_param_union_t::param_int32, MAV_PARAM_TYPE_INT32);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -291,6 +322,7 @@ int main() {
     one_round(r);
   }
   signed_rounds(r);
+  param_rounds(r);
   std::printf("%ld checks, %d failures\n", checks, failures);
   return failures != 0;
 }

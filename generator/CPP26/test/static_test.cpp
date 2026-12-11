@@ -10,6 +10,7 @@
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
 #include "mav/features.hpp"
+#include "mav/param.hpp"
 #include "mav/parser.hpp"
 #include "mav/router.hpp"
 #include "mav/sha256.hpp"
@@ -425,6 +426,52 @@ constexpr bool parser_takes_signed_frames() {
   return e.size == 17 + 18 + 2 + 13 && found == 1;
 }
 static_assert(parser_takes_signed_frames());
+
+// Parameter values in the float of PARAM_SET.
+static_assert(mav::ParamMessage<PARAM_SET> && !mav::ParamMessage<HEARTBEAT>);
+static_assert(mav::detail::param_type_number<std::uint8_t> == 1 && mav::detail::param_type_number<std::int8_t> == 2 &&
+              mav::detail::param_type_number<std::uint16_t> == 3 && mav::detail::param_type_number<std::int16_t> == 4 &&
+              mav::detail::param_type_number<std::uint32_t> == 5 && mav::detail::param_type_number<std::int32_t> == 6 &&
+              mav::detail::param_type_number<float> == 9);
+
+template <class T>
+constexpr bool param_round_trips(T value, mav::ParamEncoding encoding) {
+  PARAM_SET msg{};
+  mav::set_param(msg, value, encoding);
+  const auto back = mav::get_param(msg, encoding);
+  // Through a frame as well: the float must survive the wire whatever bits it holds.
+  const auto decoded = mav::decode<PARAM_SET>(encode(msg).frame());
+  return back && std::holds_alternative<T>(*back) && std::get<T>(*back) == value && decoded &&
+         mav::get_param(*decoded, encoding) == back;
+}
+constexpr bool params_round_trip(mav::ParamEncoding encoding) {
+  return param_round_trips<std::uint8_t>(200, encoding) && param_round_trips<std::int8_t>(-100, encoding) &&
+         param_round_trips<std::uint16_t>(60000, encoding) && param_round_trips<std::int16_t>(-30000, encoding) &&
+         param_round_trips<std::uint32_t>(16000000, encoding) && param_round_trips<std::int32_t>(-16000000, encoding) &&
+         param_round_trips<float>(-2.5f, encoding) && param_round_trips<std::int32_t>(0, encoding);
+}
+static_assert(params_round_trip(mav::ParamEncoding::bytewise) && params_round_trip(mav::ParamEncoding::c_cast));
+// Bytewise keeps every bit; a cast does not beyond 24 bits.
+static_assert(param_round_trips<std::int32_t>(-2147483647, mav::ParamEncoding::bytewise) &&
+              param_round_trips<std::uint32_t>(0xfffffffe, mav::ParamEncoding::bytewise));
+static_assert(mav::param_to_float<std::int32_t>(5, mav::ParamEncoding::c_cast) == 5.0f);
+static_assert(std::bit_cast<std::uint32_t>(mav::param_to_float<std::int8_t>(-1, mav::ParamEncoding::bytewise)) == 0xff);
+// A cast from a float out of range gives the nearest value, not-a-number gives zero.
+static_assert(mav::param_from_float<std::uint8_t>(300.0f, mav::ParamEncoding::c_cast) == 255 &&
+              mav::param_from_float<std::int8_t>(-300.0f, mav::ParamEncoding::c_cast) == -128 &&
+              mav::param_from_float<std::int32_t>(3e9f, mav::ParamEncoding::c_cast) == 2147483647 &&
+              mav::param_from_float<std::int16_t>(std::numeric_limits<float>::quiet_NaN(),
+                                                  mav::ParamEncoding::c_cast) == 0);
+
+constexpr bool param_variant_works() {
+  PARAM_SET msg{};
+  mav::set_param(msg, mav::ParamValue{std::int16_t{-7}}, mav::ParamEncoding::bytewise);
+  bool ok = msg.param_type == MAV_PARAM_TYPE{4} /* INT16 */ &&
+            mav::get_param(msg, mav::ParamEncoding::bytewise) == mav::ParamValue{std::int16_t{-7}};
+  msg.param_type = MAV_PARAM_TYPE{8};  // INT64: does not fit a float
+  return ok && !mav::get_param(msg, mav::ParamEncoding::bytewise);
+}
+static_assert(param_variant_works());
 
 // Questions by name.
 static_assert(mav::has_message<^^mavlink::common, "TIMESYNC"> && !mav::has_message<^^mavlink::common, "NO_SUCH">);
