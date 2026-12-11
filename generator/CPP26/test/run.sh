@@ -19,6 +19,15 @@ for t in interop_c parser_c; do
     "$build/$t"
 done
 
+# SHA-256: the code that runs against the code the compiler evaluates. Built once as plain
+# code and, if this CPU has the SHA instructions, once more using them.
+g++ $flags -O2 -fconstexpr-ops-limit=1000000000 "$here/test/sha256_test.cpp" -o "$build/sha256_test"
+"$build/sha256_test"
+if grep -q -m1 sha_ni /proc/cpuinfo 2>/dev/null; then
+  g++ $flags -O2 -msha -msse4.1 -fconstexpr-ops-limit=1000000000 "$here/test/sha256_test.cpp" -o "$build/sha256_test_ni"
+  "$build/sha256_test_ni"
+fi
+
 # The router: its table against a model, and a throughput figure.
 g++ $flags -O2 "$here/test/router_test.cpp" -o "$build/router_test"
 "$build/router_test"

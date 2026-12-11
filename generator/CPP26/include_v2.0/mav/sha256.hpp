@@ -9,6 +9,19 @@
 #include <cstdint>
 #include <span>
 
+// The compression function has two faster forms that use the SHA instructions of the CPU.
+// They are compiled in when the build enables those instructions (x86: -msha -msse4.1, or a
+// -march that has them; AArch64: -march=armv8-a+sha2 or +crypto) and can be kept out with
+// -DMAV_SHA256_PORTABLE. There is no run-time detection: a binary built this way needs such
+// a CPU. Constant evaluation always uses the portable code.
+#if !defined(MAV_SHA256_PORTABLE) && defined(__SHA__) && defined(__SSE4_1__)
+#define MAV_SHA256_X86 1
+#include <immintrin.h>
+#elif !defined(MAV_SHA256_PORTABLE) && defined(__ARM_FEATURE_SHA2) && defined(__AARCH64EL__)
+#define MAV_SHA256_ARM 1
+#include <arm_neon.h>
+#endif
+
 namespace mav {
 
 class Sha256 {
@@ -69,8 +82,81 @@ class Sha256 {
       0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
       0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2};
 
+#if defined(MAV_SHA256_X86)
+  void compress_fast() {
+    const auto* k = reinterpret_cast<const __m128i*>(round_constants.data());
+    // The instructions keep the state as two halves, ABEF and CDGH.
+    __m128i low = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&state_[0]));   // DCBA
+    __m128i high = _mm_loadu_si128(reinterpret_cast<const __m128i*>(&state_[4]));  // HGFE
+    __m128i swapped = _mm_shuffle_epi32(low, 0xb1);
+    high = _mm_shuffle_epi32(high, 0x1b);
+    __m128i abef = _mm_alignr_epi8(swapped, high, 8);
+    __m128i cdgh = _mm_blend_epi16(high, swapped, 0xf0);
+    const __m128i abef_start = abef;
+    const __m128i cdgh_start = cdgh;
+
+    // The 16 message words, big-endian in the block; m[] then slides along the schedule.
+    const __m128i big_endian = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL);
+    __m128i m[4];
+    for (int i = 0; i < 4; ++i) {
+      m[i] = _mm_shuffle_epi8(_mm_loadu_si128(reinterpret_cast<const __m128i*>(&block_[16 * i])), big_endian);
+    }
+    for (int i = 0; i < 16; ++i) {  // four rounds each
+      const __m128i current = m[i & 3];
+      __m128i words = _mm_add_epi32(current, _mm_loadu_si128(k + i));
+      cdgh = _mm_sha256rnds2_epu32(cdgh, abef, words);
+      if (i >= 3 && i <= 14) {  // finish the four words the next step needs
+        const __m128i next = _mm_add_epi32(m[(i + 1) & 3], _mm_alignr_epi8(current, m[(i + 3) & 3], 4));
+        m[(i + 1) & 3] = _mm_sha256msg2_epu32(next, current);
+      }
+      words = _mm_shuffle_epi32(words, 0x0e);
+      abef = _mm_sha256rnds2_epu32(abef, cdgh, words);
+      if (i >= 1 && i <= 12) {  // begin the four words needed three steps on
+        m[(i + 3) & 3] = _mm_sha256msg1_epu32(m[(i + 3) & 3], current);
+      }
+    }
+    abef = _mm_add_epi32(abef, abef_start);
+    cdgh = _mm_add_epi32(cdgh, cdgh_start);
+
+    swapped = _mm_shuffle_epi32(abef, 0x1b);
+    cdgh = _mm_shuffle_epi32(cdgh, 0xb1);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(&state_[0]), _mm_blend_epi16(swapped, cdgh, 0xf0));
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(&state_[4]), _mm_alignr_epi8(cdgh, swapped, 8));
+  }
+#elif defined(MAV_SHA256_ARM)
+  void compress_fast() {
+    uint32x4_t abcd = vld1q_u32(&state_[0]);
+    uint32x4_t efgh = vld1q_u32(&state_[4]);
+    const uint32x4_t abcd_start = abcd;
+    const uint32x4_t efgh_start = efgh;
+
+    // The 16 message words, big-endian in the block; m[] then slides along the schedule.
+    uint32x4_t m[4];
+    for (int i = 0; i < 4; ++i) {
+      m[i] = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(reinterpret_cast<const std::uint8_t*>(&block_[16 * i]))));
+    }
+    for (int i = 0; i < 16; ++i) {  // four rounds each
+      const uint32x4_t words = vaddq_u32(m[i & 3], vld1q_u32(&round_constants[4 * i]));
+      if (i < 12) {  // the four words needed four steps on
+        m[i & 3] = vsha256su1q_u32(vsha256su0q_u32(m[i & 3], m[(i + 1) & 3]), m[(i + 2) & 3], m[(i + 3) & 3]);
+      }
+      const uint32x4_t abcd_before = abcd;
+      abcd = vsha256hq_u32(abcd, efgh, words);
+      efgh = vsha256h2q_u32(efgh, abcd_before, words);
+    }
+    vst1q_u32(&state_[0], vaddq_u32(abcd, abcd_start));
+    vst1q_u32(&state_[4], vaddq_u32(efgh, efgh_start));
+  }
+#endif
+
   // Mixes the full block_ into state_.
   constexpr void compress() {
+#if defined(MAV_SHA256_X86) || defined(MAV_SHA256_ARM)
+    if !consteval {
+      compress_fast();
+      return;
+    }
+#endif
     std::array<std::uint32_t, 64> w{};
     for (std::size_t i = 0; i < 16; ++i) {
       w[i] = (static_cast<std::uint32_t>(block_[4 * i]) << 24) | (static_cast<std::uint32_t>(block_[4 * i + 1]) << 16) |
