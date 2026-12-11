@@ -13,6 +13,7 @@
 
 #include "crc.hpp"
 #include "frame.hpp"
+#include "address.hpp"
 #include "reflect.hpp"
 #include "signing.hpp"
 #include "types.hpp"
@@ -102,17 +103,6 @@ constexpr void get(const std::byte* in, chars<N>& text) {
 
 }  // namespace detail
 
-// The target system of a message, or nothing if the message has no such field.
-template <Message M>
-constexpr std::optional<SystemId> target_system_of(const M& msg) {
-  template for (constexpr std::meta::info field : detail::fields(^^M)) {
-    if constexpr (detail::has_annotation<target_system_t>(field)) {
-      return msg.[:field:];
-    }
-  }
-  return std::nullopt;
-}
-
 // Writes all max_len payload bytes of `msg` to `out`, untrimmed.
 template <Message M>
 constexpr void encode_payload(const M& msg, std::byte* out) {
@@ -128,11 +118,6 @@ constexpr void encode_payload(const M& msg, std::byte* out) {
   }
 }
 
-// Who sends the frame.
-struct Sender {
-  SystemId system;
-  ComponentId component;
-};
 
 // The buffer size that is always enough for encode() of M, signed or not.
 template <Message M>
@@ -150,7 +135,7 @@ constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target, bool
 // it exists once (hence noinline: at -O2 the compiler would copy it into every message's
 // encoder). Expects the untrimmed payload already in place after the header. Signs the frame
 // if `signing` is given. Returns the frame size.
-[[gnu::noinline]] constexpr std::size_t finish_frame(std::span<std::byte> out, std::uint8_t incompat, const message& info, Sender from,
+[[gnu::noinline]] constexpr std::size_t finish_frame(std::span<std::byte> out, std::uint8_t incompat, const message& info, Address from,
                                    std::uint8_t sequence, SystemId target, SigningLink* signing) {
   const HeaderLayout at = header_layout(incompat);
   // Trailing zero bytes are not sent, but at least one payload byte is.
@@ -201,9 +186,12 @@ constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target, bool
 // Encodes `msg` as one frame at the start of `out`, signed if `signing` is given.
 // Returns the frame size, or 0 if `out` is too small (max_encoded_size<M> always fits).
 template <Message M>
-constexpr std::size_t encode(const M& msg, Sender from, std::uint8_t sequence, std::span<std::byte> out,
+constexpr std::size_t encode(const M& msg, Address from, std::uint8_t sequence, std::span<std::byte> out,
                              SigningLink* signing = nullptr) {
-  const SystemId target = target_system_of(msg).value_or(0);
+  SystemId target = 0;
+  if constexpr (Targeted<M>) {
+    target = mav::target(msg).system;
+  }
   const std::uint8_t incompat = detail::incompat_flags_for(from.system, target, signing != nullptr);
   const std::size_t header_size = header_layout(incompat).payload;
   if (out.size() < header_size + message_info<M>.max_len + crc_size + (signing ? signature_size : 0)) {
@@ -212,6 +200,59 @@ constexpr std::size_t encode(const M& msg, Sender from, std::uint8_t sequence, s
   encode_payload(msg, out.data() + header_size);
   return detail::finish_frame(out, incompat, message_info<M>, from, sequence, target, signing);
 }
+
+// The same, but addressed to `to` whatever the target fields of `msg` hold. `msg` is neither
+// changed nor copied.
+template <Targeted M>
+constexpr std::size_t encode_to(Address to, const M& msg, Address from, std::uint8_t sequence,
+                                std::span<std::byte> out, SigningLink* signing = nullptr) {
+  const std::uint8_t incompat = detail::incompat_flags_for(from.system, to.system, signing != nullptr);
+  const std::size_t header_size = header_layout(incompat).payload;
+  if (out.size() < header_size + message_info<M>.max_len + crc_size + (signing ? signature_size : 0)) {
+    return 0;
+  }
+  std::byte* payload = out.data() + header_size;
+  encode_payload(msg, payload);
+  constexpr std::size_t system_at = detail::annotation<wire>(detail::field_with<target_system_t>(^^M)).offset;
+  payload[system_at] = static_cast<std::byte>(to.system > 255 ? 255 : to.system);
+  if constexpr (ComponentTargeted<M>) {
+    constexpr std::size_t component_at = detail::annotation<wire>(detail::field_with<target_component_t>(^^M)).offset;
+    payload[component_at] = static_cast<std::byte>(to.component);
+  }
+  return detail::finish_frame(out, incompat, message_info<M>, from, sequence, to.system, signing);
+}
+
+// The sending side of one link: who we are, the sequence counter and, if frames are to be
+// signed, the signing state. Each frame encoded takes the next sequence number.
+class Sender {
+ public:
+  constexpr explicit Sender(Address self, SigningLink* signing = nullptr) : self_(self), signing_(signing) {}
+
+  template <Message M>
+  constexpr std::size_t encode(const M& msg, std::span<std::byte> out) {
+    return sent(mav::encode(msg, self_, sequence_, out, signing_));
+  }
+
+  // Addressed to `to`, whatever the target fields of `msg` hold. Does not compile for a
+  // message without a target.
+  template <Targeted M>
+  constexpr std::size_t encode_to(Address to, const M& msg, std::span<std::byte> out) {
+    return sent(mav::encode_to(to, msg, self_, sequence_, out, signing_));
+  }
+
+  constexpr Address self() const { return self_; }
+  constexpr std::uint8_t next_sequence() const { return sequence_; }
+
+ private:
+  constexpr std::size_t sent(std::size_t size) {
+    sequence_ += size != 0;
+    return size;
+  }
+
+  Address self_;
+  SigningLink* signing_;
+  std::uint8_t sequence_ = 0;
+};
 
 // True if the frame's CRC is right for a message with this CRC_EXTRA.
 constexpr bool crc_ok(FrameView frame, std::uint8_t crc_extra) {

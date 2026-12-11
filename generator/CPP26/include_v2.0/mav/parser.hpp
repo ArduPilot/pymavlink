@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <span>
 
+#include "address.hpp"
 #include "crc.hpp"
 #include "entry.hpp"
 #include "frame.hpp"
@@ -25,6 +26,10 @@ struct Received {
   FrameView frame;
   const Entry* entry;  // null if the message ID is not in the table
   CrcStatus crc;
+
+  constexpr Address source() const { return source_of(frame); }
+  // Zero for "all"; of an unknown message only a wide target system can be seen.
+  constexpr Address target() const { return target_of(frame, entry); }
 };
 
 struct ParserOptions {

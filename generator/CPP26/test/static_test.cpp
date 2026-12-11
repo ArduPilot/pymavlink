@@ -39,7 +39,7 @@ struct Encoded {
 };
 
 template <class M>
-constexpr Encoded encode(const M& msg, mav::Sender from = {1, 1}) {
+constexpr Encoded encode(const M& msg, mav::Address from = {1, 1}) {
   Encoded e;
   e.size = mav::encode(msg, from, 7, e.bytes);
   return e;
@@ -47,7 +47,7 @@ constexpr Encoded encode(const M& msg, mav::Sender from = {1, 1}) {
 
 // encode -> decode gives the message back, and the CRC holds.
 template <class M>
-constexpr bool round_trips(const M& msg, mav::Sender from = {1, 1}) {
+constexpr bool round_trips(const M& msg, mav::Address from = {1, 1}) {
   const Encoded e = encode(msg, from);
   const mav::FrameView frame = e.frame();
   const auto decoded = mav::decode<M>(frame);
@@ -280,7 +280,7 @@ constexpr mav::SigningKey test_key() {
 }
 
 template <class M>
-constexpr Encoded encode_signed(const M& msg, mav::SigningLink& link, mav::Sender from = {1, 1}) {
+constexpr Encoded encode_signed(const M& msg, mav::SigningLink& link, mav::Address from = {1, 1}) {
   Encoded e;
   e.size = mav::encode(msg, from, 7, e.bytes, &link);
   return e;
@@ -335,6 +335,66 @@ constexpr bool parser_takes_signed_frames() {
   return e.size == 17 + 18 + 2 + 13 && found == 1;
 }
 static_assert(parser_takes_signed_frames());
+
+// Addresses of messages, by annotation.
+static_assert(mav::Targeted<TIMESYNC> && mav::ComponentTargeted<TIMESYNC> && mav::Targeted<PARAM_SET>);
+static_assert(!mav::Targeted<HEARTBEAT> && !mav::Targeted<STATUSTEXT>);
+static_assert(mav::target(wide_target) == mav::Address{100000, 9});
+
+constexpr bool sets_target() {
+  TIMESYNC m{.tc1 = 5};
+  mav::set_target(m, {70000, 3});
+  return m.target_system == 70000 && m.target_component == 3 && m.tc1 == 5 && mav::target(m) == mav::Address{70000, 3};
+}
+static_assert(sets_target());
+
+// encode_to() gives the same bytes as setting the target and encoding, and leaves the
+// message alone. Narrow and wide targets.
+constexpr bool encode_to_matches(mav::Address to) {
+  const TIMESYNC original{.tc1 = 5, .ts1 = -6, .target_system = 42, .target_component = 43};
+  TIMESYNC readdressed = original;
+  mav::set_target(readdressed, to);
+  Encoded direct;
+  direct.size = mav::encode_to(to, original, {1, 1}, 7, direct.bytes);
+  const Encoded expected = encode(readdressed);
+  return direct.size == expected.size && direct.bytes == expected.bytes && original.target_system == 42;
+}
+static_assert(encode_to_matches({9, 2}) && encode_to_matches({70000, 2}) && encode_to_matches({0, 0}));
+
+// The sending side of a link: sequence numbers, our address, replies to a received frame.
+constexpr bool sender_sends() {
+  mav::Sender link{{70000, 5}};
+  std::array<std::byte, mav::max_frame_size> out{};
+  std::size_t size = link.encode(heartbeat, out);
+  auto frame = *mav::FrameView::from(std::span<const std::byte>(out).first(size));
+  bool ok = frame.sequence() == 0 && mav::source_of(frame) == mav::Address{70000, 5} && link.next_sequence() == 1;
+
+  // A buffer too small sends nothing and does not use up a sequence number.
+  ok = ok && link.encode(heartbeat, std::span<std::byte>(out).first(5)) == 0 && link.next_sequence() == 1;
+
+  // A reply goes to whoever sent the request.
+  const Encoded request_bytes = encode(TIMESYNC{.tc1 = 1}, {300, 7});
+  const mav::Received request{request_bytes.frame(), table.find(mav::id_of<TIMESYNC>), mav::CrcStatus::good};
+  ok = ok && request.source() == mav::Address{300, 7} && request.target() == mav::Address{0, 0};
+  size = link.encode_to(request.source(), TIMESYNC{.tc1 = 2, .ts1 = 1}, out);
+  frame = *mav::FrameView::from(std::span<const std::byte>(out).first(size));
+  const mav::Received reply{frame, table.find(mav::id_of<TIMESYNC>), mav::CrcStatus::good};
+  ok = ok && frame.sequence() == 1 && reply.target() == mav::Address{300, 7} && link.next_sequence() == 2;
+  ok = ok && mav::crc_ok(frame, mav::message_info<TIMESYNC>.crc_extra);
+
+  // The sequence number wraps.
+  for (int i = 0; i < 254; ++i) {
+    link.encode(heartbeat, out);
+  }
+  ok = ok && link.next_sequence() == 0;
+
+  // With signing state, frames are signed.
+  mav::SigningLink signing{test_key(), 3, 1000};
+  mav::Sender signer{{1, 1}, &signing};
+  size = signer.encode(heartbeat, out);
+  return ok && mav::FrameView::from(std::span<const std::byte>(out).first(size))->is_signed() && signing.timestamp == 1001;
+}
+static_assert(sender_sends());
 
 // Router: addresses read from frames.
 static_assert(mav::source_of(encode(heartbeat, {70000, 2}).frame()) == mav::Address{70000, 2});

@@ -8,44 +8,15 @@
 #include <cstdint>
 #include <span>
 
+#include "address.hpp"
 #include "entry.hpp"
 #include "frame.hpp"
 #include "types.hpp"
 
 namespace mav {
 
-struct Address {
-  SystemId system;
-  ComponentId component;
-
-  constexpr bool operator==(const Address&) const = default;
-};
-
 // A set of links: bit n stands for link n. Up to 32 links.
 using LinkMask = std::uint32_t;
-
-constexpr Address source_of(FrameView frame) { return {frame.system_id(), frame.component_id()}; }
-
-// The address a frame is sent to; zero means "all". The target system comes from the extended
-// header if the frame has one, else from the payload at the place `entry` names. Without an
-// entry (unknown message) only a header target can be seen.
-constexpr Address target_of(FrameView frame, const Entry* entry) {
-  Address target{0, 0};
-  if (entry != nullptr) {
-    const std::span<const std::byte> payload = frame.payload();
-    // A field beyond the bytes that were sent was trimmed, so it is zero.
-    if (entry->has_target_system && entry->target_system_offset < payload.size()) {
-      target.system = static_cast<std::uint8_t>(payload[entry->target_system_offset]);
-    }
-    if (entry->has_target_component && entry->target_component_offset < payload.size()) {
-      target.component = static_cast<std::uint8_t>(payload[entry->target_component_offset]);
-    }
-  }
-  if (const auto wide = frame.header_target()) {
-    target.system = *wide;
-  }
-  return target;
-}
 
 // Remembers on which links each sender was heard, and routes by that.
 //

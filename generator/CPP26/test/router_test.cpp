@@ -123,7 +123,7 @@ void measure() {
   std::array<std::byte, mav::max_frame_size> frame{};
   long sent = 0;
   while (stream.size() < (32u << 20)) {
-    const mav::Sender from{1 + r.below(systems), static_cast<std::uint8_t>(1 + r.below(2))};
+    const mav::Address from{1 + r.below(systems), static_cast<std::uint8_t>(1 + r.below(2))};
     const mav::SystemId to = 1 + r.below(systems);
     const std::uint8_t seq = static_cast<std::uint8_t>(sent);
     std::size_t n = 0;

@@ -17,6 +17,14 @@ using ComponentId = std::uint8_t;
 // mav::id_of<M>.
 enum class MessageId : std::uint32_t {};
 
+// A system and one of its components. As a target, zero means "all".
+struct Address {
+  SystemId system;
+  ComponentId component;
+
+  constexpr bool operator==(const Address&) const = default;
+};
+
 // A char[N] field. On the wire a string shorter than N is NUL-terminated and a string of
 // exactly N characters has no terminator. Some fields are documented as always terminated;
 // the XML does not say which, so the caller picks the setter.

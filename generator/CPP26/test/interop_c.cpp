@@ -76,7 +76,7 @@ using Buffer = std::array<std::byte, mav::max_frame_size>;
 
 // `c_msg` is what the C library packed from the same values as `msg`.
 template <class M>
-void compare(const char* name, const M& msg, mav::Sender from, std::uint8_t sequence, const mavlink_message_t& c_msg) {
+void compare(const char* name, const M& msg, mav::Address from, std::uint8_t sequence, const mavlink_message_t& c_msg) {
   std::uint8_t c_bytes[MAVLINK_MAX_PACKET_LEN];
   const std::size_t c_size = mavlink_msg_to_send_buffer(c_bytes, &c_msg);
 
@@ -97,7 +97,11 @@ void compare(const char* name, const M& msg, mav::Sender from, std::uint8_t sequ
          "C parser did not reproduce our frame", name);
   expect(parsed.sysid == from.system && parsed.compid == from.component && parsed.msgid == mav::message_info<M>.id,
          "C parser read another header", name);
-  expect(mavlink_msg_get_target_sysid(&parsed, mavlink_get_msg_entry(parsed.msgid)) == mav::target_system_of(msg).value_or(0),
+  mav::SystemId target_system = 0;
+  if constexpr (mav::Targeted<M>) {
+    target_system = mav::target(msg).system;
+  }
+  expect(mavlink_msg_get_target_sysid(&parsed, mavlink_get_msg_entry(parsed.msgid)) == target_system,
          "C library sees another target system", name);
 
   // The C library's frame through our decoder.
@@ -118,7 +122,7 @@ void compare(const char* name, const M& msg, mav::Sender from, std::uint8_t sequ
 std::uint8_t next_sequence() { return mavlink_get_channel_status(MAVLINK_COMM_0)->current_tx_seq; }
 
 void one_round(Random& r) {
-  const mav::Sender from{r.system_id(), r.value<std::uint8_t>()};
+  const mav::Address from{r.system_id(), r.value<std::uint8_t>()};
   mavlink_message_t c{};
   std::uint8_t seq = 0;
 
@@ -228,7 +232,7 @@ void signed_rounds(Random& r) {
 
   for (int i = 0; i < 20000; ++i) {
     // A few senders, so that each one is seen many times.
-    const mav::Sender from{r.next() % 2 ? 70000u : 7u, static_cast<std::uint8_t>(r.next() % 3)};
+    const mav::Address from{r.next() % 2 ? 70000u : 7u, static_cast<std::uint8_t>(r.next() % 3)};
     const TIMESYNC m{.tc1 = r.value<std::int64_t>(), .ts1 = r.value<std::int64_t>(), .target_system = r.system_id(),
                      .target_component = r.value<std::uint8_t>()};
     const std::uint8_t seq = next_sequence();
