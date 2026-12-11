@@ -1,0 +1,229 @@
+// The C++ half of the comparison with pymavlink (see interop_py.py).
+//
+//   interop_py emit <count>   random messages of every type in the dialect, `count` of each:
+//                             one line "<frame hex> <sequence> <system> <component> <text>"
+//   interop_py echo           reads frames as hex lines, prints "<sequence> <system> <component> <text>"
+//
+// <text> is the message spelt out field by field in XML order, "NAME field=value ...":
+// integers and enums in decimal, float as f + its 32 bits in hex, double as d + 64 bits,
+// char[N] as s + its N bytes in hex, arrays joined with commas.
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <meta>
+#include <span>
+#include <string>
+#include <type_traits>
+#include <utility>
+
+#include "common.hpp"
+#include "mav/codec.hpp"
+#include "mav/entry.hpp"
+#include "mav/parser.hpp"
+
+namespace {
+
+struct Random {
+  std::uint64_t state = 0x2545f4914f6cdd1d;
+
+  std::uint64_t next() {
+    state ^= state << 13;
+    state ^= state >> 7;
+    state ^= state << 17;
+    return state;
+  }
+  std::uint32_t below(std::uint32_t n) { return static_cast<std::uint32_t>((next() >> 20) % n); }
+};
+
+// --- text form -------------------------------------------------------------------------
+
+void append(std::string& out, const char* format, auto value) {
+  char text[32];
+  std::snprintf(text, sizeof text, format, value);
+  out += text;
+}
+
+template <class T>
+void print(std::string& out, const T& value) {
+  if constexpr (std::is_enum_v<T>) {
+    append(out, "%llu", static_cast<unsigned long long>(std::to_underlying(value)));
+  } else if constexpr (std::is_same_v<T, float>) {
+    append(out, "f%08x", std::bit_cast<std::uint32_t>(value));
+  } else if constexpr (std::is_same_v<T, double>) {
+    append(out, "d%016llx", static_cast<unsigned long long>(std::bit_cast<std::uint64_t>(value)));
+  } else if constexpr (std::is_signed_v<T>) {
+    append(out, "%lld", static_cast<long long>(value));
+  } else {
+    append(out, "%llu", static_cast<unsigned long long>(value));
+  }
+}
+
+template <std::size_t N>
+void print(std::string& out, const mav::chars<N>& value) {
+  out += 's';
+  for (char c : value.data) {
+    append(out, "%02x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+  }
+}
+
+template <class T, std::size_t N>
+void print(std::string& out, const std::array<T, N>& value) {
+  for (std::size_t i = 0; i < N; ++i) {
+    if (i != 0) {
+      out += ',';
+    }
+    print(out, value[i]);
+  }
+}
+
+template <class M>
+std::string text_of(const M& msg) {
+  std::string out{std::meta::identifier_of(^^M)};
+  template for (constexpr std::meta::info field : mav::detail::fields(^^M)) {
+    out += ' ';
+    out += std::meta::identifier_of(field);
+    out += '=';
+    print(out, msg.[:field:]);
+  }
+  return out;
+}
+
+// --- random messages -------------------------------------------------------------------
+
+// Zero now and then, so that payloads end in zeros and get trimmed.
+template <class T>
+void fill(Random& r, T& value) {
+  if (r.below(4) == 0) {
+    value = T{};
+  } else if constexpr (std::is_enum_v<T>) {
+    value = static_cast<T>(r.next());  // any value of the underlying type, named or not
+  } else if constexpr (std::is_floating_point_v<T>) {
+    value = static_cast<T>(static_cast<std::int32_t>(r.next()) % 100000) / 8;
+  } else {
+    value = static_cast<T>(r.below(3) == 0 ? r.next() % 100 : r.next());
+  }
+}
+
+template <std::size_t N>
+void fill(Random& r, mav::chars<N>& value) {
+  value = {};
+  const std::size_t length = r.below(N + 1);  // sometimes all N, without a terminator
+  for (std::size_t i = 0; i < length; ++i) {
+    value.data[i] = static_cast<char>(' ' + r.below(95));
+  }
+}
+
+template <class T, std::size_t N>
+void fill(Random& r, std::array<T, N>& value) {
+  value = {};
+  const std::size_t length = r.below(N + 1);
+  for (std::size_t i = 0; i < length; ++i) {
+    fill(r, value[i]);
+  }
+}
+
+std::uint32_t random_system(Random& r) {
+  switch (r.below(4)) {
+    case 0: return 0;
+    case 1: return static_cast<std::uint32_t>(r.next());  // wide
+    default: return 1 + r.below(255);
+  }
+}
+
+std::string hex(std::span<const std::byte> bytes) {
+  std::string out;
+  for (std::byte b : bytes) {
+    append(out, "%02x", static_cast<unsigned>(b));
+  }
+  return out;
+}
+
+template <std::meta::info Dialect>
+void emit(Random& r, int count) {
+  template for (constexpr std::meta::info type : mav::dialect_messages<Dialect>) {
+    using M = typename[:type:];
+    for (int i = 0; i < count; ++i) {
+      M msg{};
+      template for (constexpr std::meta::info field : mav::detail::fields(^^M)) {
+        if constexpr (mav::detail::has_annotation<mav::target_system_t>(field)) {
+          msg.[:field:] = random_system(r);
+        } else {
+          fill(r, msg.[:field:]);
+        }
+      }
+      const mav::Address from{1 + (r.below(2) ? r.below(255) : static_cast<std::uint32_t>(r.next() >> 8)),
+                              static_cast<std::uint8_t>(r.next())};
+      const std::uint8_t sequence = static_cast<std::uint8_t>(r.next());
+      std::array<std::byte, mav::max_frame_size> frame{};
+      const std::size_t size = mav::encode(msg, from, sequence, frame);
+      std::printf("%s %u %u %u %s\n", hex(std::span(frame).first(size)).c_str(), sequence, from.system,
+                  from.component, text_of(msg).c_str());
+    }
+  }
+}
+
+// --- decoding frames from the other side -----------------------------------------------
+
+template <std::meta::info Dialect>
+bool print_decoded(mav::FrameView frame, std::string& out) {
+  template for (constexpr std::meta::info type : mav::dialect_messages<Dialect>) {
+    using M = typename[:type:];
+    if (frame.message_id() == mav::id_of<M>) {
+      M msg{};
+      if (!mav::decode(frame, msg)) {
+        return false;
+      }
+      out = text_of(msg);
+      return true;
+    }
+  }
+  return false;
+}
+
+int echo() {
+  constexpr mav::Table table{mavlink::common::entries()};
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    std::array<std::byte, mav::max_frame_size> bytes{};
+    std::size_t size = 0;
+    for (; 2 * size + 1 < line.size() && size < bytes.size(); ++size) {
+      bytes[size] = static_cast<std::byte>(std::stoi(line.substr(2 * size, 2), nullptr, 16));
+    }
+    // Through the parser, as bytes from a link would go.
+    mav::Parser parser{table};
+    std::string text = "NOTHING";
+    parser.feed(std::span<const std::byte>(bytes).first(size), [&](const mav::Received& received) {
+      std::string fields;
+      if (received.crc == mav::CrcStatus::good &&
+          (print_decoded<^^mavlink::minimal>(received.frame, fields) ||
+           print_decoded<^^mavlink::standard>(received.frame, fields) ||
+           print_decoded<^^mavlink::common>(received.frame, fields))) {
+        text = std::to_string(received.frame.sequence()) + ' ' + std::to_string(received.frame.system_id()) + ' ' +
+               std::to_string(received.frame.component_id()) + ' ' + fields;
+      }
+    });
+    std::printf("%s\n", text.c_str());
+  }
+  return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc == 3 && std::strcmp(argv[1], "emit") == 0) {
+    Random r;
+    const int count = std::atoi(argv[2]);
+    emit<^^mavlink::minimal>(r, count);
+    emit<^^mavlink::standard>(r, count);
+    emit<^^mavlink::common>(r, count);
+    return 0;
+  }
+  if (argc == 2 && std::strcmp(argv[1], "echo") == 0) {
+    return echo();
+  }
+  std::fprintf(stderr, "usage: interop_py emit <count> | interop_py echo\n");
+  return 2;
+}

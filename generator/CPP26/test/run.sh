@@ -41,3 +41,8 @@ g++ $flags -O2 "$here/test/router_test.cpp" -o "$build/router_test"
 g++ -std=c++26 -freflection -Wall -Wextra -O2 -Wno-address-of-packed-member -I"$build/cpp26" -isystem "$build/c" \
     "$here/test/dialect_test.cpp" -o "$build/dialect_test"
 "$build/dialect_test"
+
+# The whole common dialect against pymavlink, both directions.
+(cd "$here/../../.." && python3 -m pymavlink.tools.mavgen --lang Python3 --wire-protocol 2.0 -o "$build/py/common_dialect.py" "$xml/common.xml" >/dev/null)
+g++ -std=c++26 -freflection -Wall -Wextra -O1 -I"$build/cpp26" "$here/test/interop_py.cpp" -o "$build/interop_py"
+python3 "$here/test/interop_py.py" "$build/interop_py" "$build/py/common_dialect.py" 50
