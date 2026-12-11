@@ -65,6 +65,7 @@ constexpr void append_signature(std::span<std::byte> out, std::size_t size, Sign
 }  // namespace detail
 
 enum class SignatureStatus : std::uint8_t {
+  not_checked,     // nobody looked: the link has no key, or the frame's CRC was already bad
   good,
   unsigned_frame,  // the frame has no signature
   bad,             // signed with another key, or altered

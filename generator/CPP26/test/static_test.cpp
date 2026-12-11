@@ -324,6 +324,90 @@ constexpr bool signing_works() {
 }
 static_assert(signing_works());
 
+// The two delivery options of the parser. Three frames in a row: a known message, the same
+// with one payload bit flipped (bad CRC), and one whose message ID is not in the table.
+struct Seen {
+  std::size_t frames = 0, good = 0, bad = 0, unknown = 0;
+  std::uint32_t skipped = 0;
+  constexpr bool operator==(const Seen&) const = default;
+};
+
+constexpr Seen parse_three(mav::ParserOptions options) {
+  constexpr mav::Table small{mav::entries_of<HEARTBEAT>};  // TIMESYNC is unknown to it
+  std::array<std::byte, 3 * mav::max_frame_size> stream{};
+  std::size_t size = 0;
+  const auto append = [&](const Encoded& e, bool damage) {
+    std::copy_n(e.bytes.begin(), e.size, stream.begin() + size);
+    if (damage) {
+      stream[size + 12] ^= std::byte{0x40};
+    }
+    size += e.size;
+  };
+  append(encode(heartbeat), false);
+  append(encode(heartbeat), true);
+  append(encode(TIMESYNC{.tc1 = 3, .ts1 = 4}), false);
+  append(encode(heartbeat), false);
+
+  Seen seen;
+  mav::Parser parser{small, options};
+  const auto on_frame = [&](const mav::Received& r) {
+    ++seen.frames;
+    seen.good += r.crc == mav::CrcStatus::good && r.entry != nullptr;
+    seen.bad += r.crc == mav::CrcStatus::bad && r.entry != nullptr;
+    seen.unknown += r.crc == mav::CrcStatus::not_checked && r.entry == nullptr;
+  };
+  parser.feed(std::span<const std::byte>(stream).first(size), on_frame);
+  parser.flush(on_frame);
+  seen.skipped = parser.stats().skipped_bytes;
+  return seen;
+}
+constexpr std::uint32_t heartbeat_frame = 10 + 9 + 2;
+constexpr std::uint32_t timesync_frame = 10 + 9 + 2;  // tc1 and one byte of ts1 survive trimming
+static_assert(encode(TIMESYNC{.tc1 = 3, .ts1 = 4}).size == timesync_frame);
+// By default only the two good frames; the others are skipped byte by byte.
+static_assert(parse_three({}) == Seen{2, 2, 0, 0, heartbeat_frame + timesync_frame});
+static_assert(parse_three({.deliver_unknown = true}) == Seen{3, 2, 0, 1, heartbeat_frame});
+static_assert(parse_three({.deliver_bad_crc = true}) == Seen{3, 2, 1, 0, timesync_frame});
+static_assert(parse_three({.deliver_unknown = true, .deliver_bad_crc = true}) == Seen{4, 2, 1, 1, 0});
+
+// The receiving side of a link with a key: every frame is delivered with what its signature
+// check found.
+constexpr bool receiver_checks_signatures() {
+  using enum mav::SignatureStatus;
+  constexpr mav::Table small{mav::entries_of<HEARTBEAT>};
+  mav::SigningLink sender{test_key(), 3, 1000};
+  mav::SigningLink stranger{{}, 3, 1000};
+  mav::SigningLink ours{test_key(), 0, 1000};
+  mav::Receiver<4> receiver{small, &ours, {.deliver_unknown = true, .deliver_bad_crc = true}};
+
+  mav::SignatureStatus last{};
+  std::size_t frames = 0;
+  const auto feed = [&](Encoded e, bool damage = false) {
+    if (damage) {
+      e.bytes[12] ^= std::byte{0x40};
+    }
+    receiver.feed(std::span<const std::byte>(e.bytes).first(e.size), [&](const mav::Received& r) {
+      last = r.signature;
+      ++frames;
+    });
+    return last;
+  };
+  const Encoded first = encode_signed(heartbeat, sender);
+  bool ok = feed(first) == good && feed(first) == replayed;
+  ok = ok && feed(encode(heartbeat)) == unsigned_frame;
+  ok = ok && feed(encode_signed(heartbeat, stranger)) == bad;
+  ok = ok && feed(encode_signed(heartbeat, sender), true) == not_checked;  // bad CRC: not looked at
+  ok = ok && feed(encode_signed(TIMESYNC{.tc1 = 3}, sender)) == good;      // unknown message, good signature
+  ok = ok && feed(encode_signed(TIMESYNC{.tc1 = 3}, stranger)) == bad;
+  ok = ok && frames == 7 && ours.timestamp == 1002;
+
+  // Without a key nothing is checked.
+  mav::Receiver<> open{small};
+  open.feed(std::span<const std::byte>(first.bytes).first(first.size), [&](const mav::Received& r) { last = r.signature; });
+  return ok && last == not_checked;
+}
+static_assert(receiver_checks_signatures());
+
 // A signed frame goes through the parser like any other.
 constexpr bool parser_takes_signed_frames() {
   mav::SigningLink sender{test_key(), 3, 1000};

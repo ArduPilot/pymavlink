@@ -11,6 +11,7 @@
 #include "crc.hpp"
 #include "entry.hpp"
 #include "frame.hpp"
+#include "signing.hpp"
 
 namespace mav {
 
@@ -26,6 +27,8 @@ struct Received {
   FrameView frame;
   const Entry* entry;  // null if the message ID is not in the table
   CrcStatus crc;
+  // The parser does not check signatures and leaves this at not_checked; mav::Receiver does.
+  SignatureStatus signature = SignatureStatus::not_checked;
 
   constexpr Address source() const { return source_of(frame); }
   // Zero for "all"; of an unknown message only a wide target system can be seen.
@@ -178,7 +181,7 @@ class Parser {
   template <class OnFrame>
   constexpr void deliver(std::span<const std::byte> bytes, const Candidate& c, OnFrame& on_frame) {
     ++stats_.frames;
-    on_frame(Received{*FrameView::from(bytes), c.entry, c.crc});
+    on_frame(Received{*FrameView::from(bytes), c.entry, c.crc, SignatureStatus::not_checked});
   }
 
   constexpr void drop_kept(std::size_t count) {
@@ -191,6 +194,54 @@ class Parser {
   ParserStats stats_;
   std::size_t kept_ = 0;
   std::array<std::byte, max_frame_size> kept_bytes_{};  // the start of an unfinished frame
+};
+
+// The receiving side of one link: a Parser and, if the link has a key, the signature check.
+// The counterpart of mav::Sender; both share the link's SigningLink, as its timestamp is one.
+//
+// With a key, every frame whose CRC is not bad gets its signature checked, also a frame of
+// an unknown message (the signature does not depend on knowing the message). Nothing is
+// dropped for its signature: `signature` in what is delivered says what was found, and the
+// caller decides, for example to let some messages through unsigned.
+//
+// N is the number of signing senders remembered (see SigningStreams).
+template <std::size_t N = 16>
+class Receiver {
+ public:
+  constexpr explicit Receiver(Table table, SigningLink* signing = nullptr, ParserOptions options = {})
+      : parser_(table, options), signing_(signing) {}
+
+  // As Parser::feed().
+  template <class OnFrame>
+  constexpr void feed(std::span<const std::byte> chunk, OnFrame&& on_frame) {
+    parser_.feed(chunk, [&](const Received& found) { deliver(found, on_frame); });
+  }
+
+  // As Parser::flush().
+  template <class OnFrame>
+  constexpr void flush(OnFrame&& on_frame) {
+    parser_.flush([&](const Received& found) { deliver(found, on_frame); });
+  }
+
+  // Forgets an unfinished frame. The signing senders are kept: forgetting them would let old
+  // frames be replayed.
+  constexpr void reset() { parser_.reset(); }
+
+  constexpr const ParserStats& stats() const { return parser_.stats(); }
+
+ private:
+  template <class OnFrame>
+  constexpr void deliver(const Received& found, OnFrame& on_frame) {
+    Received checked = found;
+    if (signing_ != nullptr && found.crc != CrcStatus::bad) {
+      checked.signature = streams_.verify(found.frame, *signing_);
+    }
+    on_frame(checked);
+  }
+
+  Parser parser_;
+  SigningLink* signing_;
+  SigningStreams<N> streams_;
 };
 
 }  // namespace mav
