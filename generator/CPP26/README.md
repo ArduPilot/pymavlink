@@ -255,9 +255,10 @@ never run.
 - Clang: it has no annotations yet. clang-format 23 handles the library but pulls
   annotations apart, so generated headers switch it off.
 - C++ modules.
-- Fuzzing with coverage feedback. `test/fuzz.cpp` has the entry point fuzzers call, but so
-  far it has only been run with random inputs under the address and undefined-behaviour
-  sanitizers: libFuzzer needs Clang, and AFL++ needs its GCC plugin built for this GCC.
+- Fuzzing with coverage feedback as a routine. `test/fuzz.cpp` has the entry point fuzzers
+  call; the test script and CI run it with random inputs under the address and
+  undefined-behaviour sanitizers. AFL++ 5.03c, built from source with its GCC plugin, has
+  run it once, for four minutes: 138593 runs, no crash, no hang. libFuzzer needs Clang.
 - A Cortex-M measurement: there is no `arm-none-eabi` GCC 16 to hand yet.
 - Helpers for further sub-protocols; `mav/param.hpp` is the only one.
 - Messages that use `char[N]` for raw bytes (`PARAM_EXT_SET.param_value`) get `chars<N>`
