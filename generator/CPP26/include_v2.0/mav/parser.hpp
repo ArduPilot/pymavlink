@@ -1,4 +1,18 @@
-// Finds frames in a stream of bytes that arrives in chunks of any size.
+/// @file
+/// Finds frames in a stream of bytes that arrives in chunks of any size.
+///
+/// No I/O happens here: the caller reads bytes from wherever they come and feeds them in.
+///
+///     constexpr mav::Table table{mavlink::common::entries()};
+///     mav::Parser parser{table};
+///
+///     // for every read():
+///     parser.feed(bytes_read, [&](const mav::Received& received) {
+///       HEARTBEAT beat;
+///       if (mav::decode(received.frame, beat)) { ... }
+///     });
+///
+/// mav::Receiver is the same with the signature check added.
 #pragma once
 
 #include <algorithm>
@@ -15,48 +29,63 @@
 
 namespace mav {
 
+/// What the checksum of a received frame turned out to be.
 enum class CrcStatus : std::uint8_t {
   good,
-  bad,          // known message, wrong CRC
-  not_checked,  // unknown message: no CRC_EXTRA to check with
+  bad,          ///< Known message, wrong CRC.
+  not_checked,  ///< Unknown message: there is no CRC_EXTRA to check with.
 };
 
-// A frame the parser found. `frame` points into the caller's chunk or into the parser and is
-// valid only during the callback.
+/// A frame the parser found. `frame` points into the caller's chunk or into the parser and is
+/// valid only during the callback.
 struct Received {
-  FrameView frame;
-  const Entry* entry;  // null if the message ID is not in the table
-  CrcStatus crc;
-  // The parser does not check signatures and leaves this at not_checked; mav::Receiver does.
+  FrameView frame;     ///< The frame's bytes; see the lifetime note above.
+  const Entry* entry;  ///< Null if the message ID is not in the table.
+  CrcStatus crc;       ///< Whether the checksum was right, wrong, or could not be checked.
+
+  /// The parser does not check signatures and leaves this at not_checked; mav::Receiver does.
   SignatureStatus signature = SignatureStatus::not_checked;
 
+  /// Who sent the frame.
   constexpr Address source() const { return source_of(frame); }
-  // Zero for "all"; of an unknown message only a wide target system can be seen.
+
+  /// Who the frame is for; zero means "all". Of an unknown message only a wide target
+  /// system can be seen.
   constexpr Address target() const { return target_of(frame, entry); }
 };
 
+/// What a Parser delivers besides good frames. By default nothing: a frame that is unknown
+/// or has a wrong CRC is treated as noise and searched for a real frame inside. A router
+/// that forwards messages it does not know sets deliver_unknown.
 struct ParserOptions {
-  // Deliver frames with an unknown message ID. Their CRC cannot be checked, so garbage that
-  // looks like a frame is delivered too.
+  /// Deliver frames with an unknown message ID. Their CRC cannot be checked, so garbage that
+  /// looks like a frame is delivered too.
   bool deliver_unknown = false;
-  // Deliver frames of a known message with a wrong CRC and continue after them. If the
-  // candidate was garbage, a real frame that starts inside it is lost.
+  /// Deliver frames of a known message with a wrong CRC and continue after them. If the
+  /// candidate was garbage, a real frame that starts inside it is lost.
   bool deliver_bad_crc = false;
 };
 
+/// Counters of a Parser since it was made.
 struct ParserStats {
-  std::uint32_t frames = 0;         // delivered
-  std::uint32_t skipped_bytes = 0;  // not part of any delivered frame
+  std::uint32_t frames = 0;         ///< Frames delivered.
+  std::uint32_t skipped_bytes = 0;  ///< Bytes that were not part of any delivered frame.
 };
 
+/// Finds frames in a byte stream. One per link, about 330 bytes: the size of one frame, to
+/// hold a frame that is cut by the end of a chunk.
+///
+/// After noise, or a frame that fails its check, the search goes on from the very next byte,
+/// so a real frame that starts inside a false one is still found.
 class Parser {
  public:
+  /// `table` holds the messages whose CRC can be checked; all others are unknown.
   constexpr explicit Parser(Table table, ParserOptions options = {}) : table_(table), options_(options) {}
 
-  // Consumes all of `chunk` and calls on_frame(const Received&) for each frame found.
-  // A frame that lies wholly inside `chunk` is not copied. A frame cut by the end of the
-  // chunk is kept in the parser until the rest arrives. A ring buffer that wraps is fed as
-  // two calls.
+  /// Consumes all of `chunk` and calls on_frame(const Received&) for each frame found.
+  /// A frame that lies wholly inside `chunk` is not copied. A frame cut by the end of the
+  /// chunk is kept in the parser until the rest arrives. A ring buffer that wraps is fed as
+  /// two calls.
   template <class OnFrame>
   constexpr void feed(std::span<const std::byte> chunk, OnFrame&& on_frame) {
     // First finish what an earlier chunk left behind.
@@ -114,9 +143,9 @@ class Parser {
     }
   }
 
-  // Tells the parser that the unfinished frame it is waiting for will not be completed: the
-  // datagram ended, or the line went quiet for too long. Frames that arrived whole behind a
-  // false start are delivered now; without this they wait until enough further bytes come.
+  /// Tells the parser that the unfinished frame it is waiting for will not be completed: the
+  /// datagram ended, or the line went quiet for too long. Frames that arrived whole behind a
+  /// false start are delivered now; without this they wait until enough further bytes come.
   template <class OnFrame>
   constexpr void flush(OnFrame&& on_frame) {
     while (kept_ != 0) {
@@ -133,9 +162,10 @@ class Parser {
     }
   }
 
-  // Forgets an unfinished frame, for example after the link was reopened.
+  /// Forgets an unfinished frame, for example after the link was reopened.
   constexpr void reset() { kept_ = 0; }
 
+  /// Frames delivered and bytes skipped so far.
   constexpr const ParserStats& stats() const { return stats_; }
 
  private:
@@ -197,37 +227,39 @@ class Parser {
   std::array<std::byte, max_frame_size> kept_bytes_{};  // the start of an unfinished frame
 };
 
-// The receiving side of one link: a Parser and, if the link has a key, the signature check.
-// The counterpart of mav::Sender; both share the link's SigningLink, as its timestamp is one.
-//
-// With a key, every frame whose CRC is not bad gets its signature checked, also a frame of
-// an unknown message (the signature does not depend on knowing the message). Nothing is
-// dropped for its signature: `signature` in what is delivered says what was found, and the
-// caller decides, for example to let some messages through unsigned.
-//
-// N is the number of signing senders remembered (see SigningStreams).
+/// The receiving side of one link: a Parser and, if the link has a key, the signature check.
+/// The counterpart of mav::Sender; both share the link's SigningLink, as its timestamp is one.
+///
+/// With a key, every frame whose CRC is not bad gets its signature checked, also a frame of
+/// an unknown message (the signature does not depend on knowing the message). Nothing is
+/// dropped for its signature: `signature` in what is delivered says what was found, and the
+/// caller decides, for example to let some messages through unsigned.
+///
+/// N is the number of signing senders remembered (see SigningStreams).
 template <std::size_t N = 16>
 class Receiver {
  public:
+  /// Without `signing` nothing is checked and `signature` stays at not_checked.
   constexpr explicit Receiver(Table table, SigningLink* signing = nullptr, ParserOptions options = {})
       : parser_(table, options), signing_(signing) {}
 
-  // As Parser::feed().
+  /// As Parser::feed().
   template <class OnFrame>
   constexpr void feed(std::span<const std::byte> chunk, OnFrame&& on_frame) {
     parser_.feed(chunk, [&](const Received& found) { deliver(found, on_frame); });
   }
 
-  // As Parser::flush().
+  /// As Parser::flush().
   template <class OnFrame>
   constexpr void flush(OnFrame&& on_frame) {
     parser_.flush([&](const Received& found) { deliver(found, on_frame); });
   }
 
-  // Forgets an unfinished frame. The signing senders are kept: forgetting them would let old
-  // frames be replayed.
+  /// Forgets an unfinished frame. The signing senders are kept: forgetting them would let old
+  /// frames be replayed.
   constexpr void reset() { parser_.reset(); }
 
+  /// As Parser::stats().
   constexpr const ParserStats& stats() const { return parser_.stats(); }
 
  private:

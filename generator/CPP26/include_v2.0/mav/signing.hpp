@@ -1,9 +1,19 @@
-// MAVLink 2 message signing.
-//
-// A signed frame ends with 13 more bytes after the CRC: a link ID, a 48-bit timestamp and
-// the first 48 bits of SHA-256(key, frame up to and including the CRC, link ID, timestamp).
-// The timestamp counts units of 10 microseconds since 2015-01-01 UTC and must grow with every
-// frame sent on a link.
+/// @file
+/// MAVLink 2 message signing.
+///
+/// A signed frame ends with 13 more bytes after the CRC: a link ID, a 48-bit timestamp and
+/// the first 48 bits of SHA-256(key, frame up to and including the CRC, link ID, timestamp).
+/// The timestamp counts units of 10 microseconds since 2015-01-01 UTC and must grow with every
+/// frame sent on a link.
+///
+/// The state of one link is a SigningLink (key, link ID, timestamp), owned by the caller and
+/// shared by the two directions:
+///
+///     mav::SigningLink signing{.key = key, .link_id = 1, .timestamp = now};
+///     mav::Sender sender{{1, 1}, &signing};      // signs every frame
+///     mav::Receiver<> receiver{table, &signing}; // reports the signature of every frame
+///
+/// A signature is never a reason for the library to drop a frame; it reports what it found.
 #pragma once
 
 #include <array>
@@ -16,15 +26,16 @@
 
 namespace mav {
 
+/// The secret both ends share.
 using SigningKey = std::array<std::byte, 32>;
 
-// Signing state of one link, owned by the caller.
+/// Signing state of one link, owned by the caller.
 struct SigningLink {
-  SigningKey key;
-  std::uint8_t link_id;
-  // The timestamp of the next frame to send. The library only ever moves it forward. The
-  // caller sets it from a clock (never below its current value) and must keep it across
-  // restarts, so that it never goes back.
+  SigningKey key;        ///< The same on both ends of the link.
+  std::uint8_t link_id;  ///< Tells the links of one system apart; any number, but one per link.
+  /// The timestamp of the next frame to send. The library only ever moves it forward. The
+  /// caller sets it from a clock (never below its current value) and must keep it across
+  /// restarts, so that it never goes back.
   std::uint64_t timestamp;
 };
 
@@ -64,26 +75,27 @@ constexpr void append_signature(std::span<std::byte> out, std::size_t size, Sign
 
 }  // namespace detail
 
+/// What the signature check of a frame found. Only `good` means the frame is authentic.
 enum class SignatureStatus : std::uint8_t {
-  not_checked,  // nobody looked: the link has no key, or the frame's CRC was already bad
+  not_checked,  ///< Nobody looked: the link has no key, or the frame's CRC was already bad.
   good,
-  unsigned_frame,  // the frame has no signature
-  bad,             // signed with another key, or altered
-  replayed,        // timestamp not newer than the last one from the same sender
-  too_old,         // first frame from a sender, with a timestamp far behind ours
-  too_many_senders,
+  unsigned_frame,    ///< The frame has no signature.
+  bad,               ///< Signed with another key, or altered.
+  replayed,          ///< Timestamp not newer than the last one from the same sender.
+  too_old,           ///< First frame from a sender, with a timestamp far behind ours.
+  too_many_senders,  ///< A new sender, and all N places are taken.
 };
 
-// The last timestamps seen from up to N senders on one link, to refuse replayed frames.
-// A sender is a (system, component, link ID) triple. Owned by the caller.
+/// The last timestamps seen from up to N senders on one link, to refuse replayed frames.
+/// A sender is a (system, component, link ID) triple. Owned by the caller.
 template <std::size_t N = 16>
 class SigningStreams {
  public:
-  // A new sender is refused if its timestamp is more than this behind ours: one minute.
+  /// A new sender is refused if its timestamp is more than this behind ours: one minute.
   static constexpr std::uint64_t max_lag = 60u * 100'000u;
 
-  // Checks the signature of `frame` and its timestamp. A frame that is accepted updates the
-  // sender's last timestamp, and moves the link's own timestamp up to it if it is ahead.
+  /// Checks the signature of `frame` and its timestamp. A frame that is accepted updates the
+  /// sender's last timestamp, and moves the link's own timestamp up to it if it is ahead.
   constexpr SignatureStatus verify(FrameView frame, SigningLink& link) {
     if (!frame.is_signed()) {
       return SignatureStatus::unsigned_frame;
@@ -128,9 +140,10 @@ class SigningStreams {
     return SignatureStatus::good;
   }
 
+  /// The number of senders remembered.
   constexpr std::size_t size() const { return count_; }
 
-  // Forgets all senders.
+  /// Forgets all senders.
   constexpr void clear() { count_ = 0; }
 
  private:

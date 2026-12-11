@@ -1,15 +1,16 @@
-// Parameter values in PARAM_VALUE and PARAM_SET (and any message with the same two fields).
-//
-// These messages carry every value in a float field, with param_type saying what it is. An
-// integer is put there in one of two ways, and the receiver has to know which:
-//
-//   bytewise  the bytes of the integer in the bytes of the float (PX4;
-//             MAV_PROTOCOL_CAPABILITY PARAM_ENCODE_BYTEWISE). This is what the C library's
-//             mavlink_param_union_t does.
-//   c_cast    the integer converted to float (ArduPilot; PARAM_ENCODE_C_CAST). Integers
-//             beyond 24 bits lose their low bits.
-//
-// 64-bit integers and doubles do not fit and are not handled here.
+/// @file
+/// Parameter values in PARAM_VALUE and PARAM_SET (and any message with the same two fields).
+///
+/// These messages carry every value in a float field, with param_type saying what it is. An
+/// integer is put there in one of two ways, and the receiver has to know which:
+///
+///   bytewise  the bytes of the integer in the bytes of the float (PX4;
+///             MAV_PROTOCOL_CAPABILITY PARAM_ENCODE_BYTEWISE). This is what the C library's
+///             mavlink_param_union_t does.
+///   c_cast    the integer converted to float (ArduPilot; PARAM_ENCODE_C_CAST). Integers
+///             beyond 24 bits lose their low bits.
+///
+/// 64-bit integers and doubles do not fit and are not handled here.
 #pragma once
 
 #include <bit>
@@ -24,15 +25,20 @@
 
 namespace mav {
 
-enum class ParamEncoding : std::uint8_t { bytewise, c_cast };
+/// How an integer is put into the float. The two ends must agree; a vehicle announces its
+/// way in MAV_PROTOCOL_CAPABILITY.
+enum class ParamEncoding : std::uint8_t {
+  bytewise,  ///< The bytes of the integer in the bytes of the float.
+  c_cast,    ///< The integer converted to float.
+};
 
-// The types a parameter can have.
+/// The types a parameter can have.
 template <class T>
 concept ParamType = std::same_as<T, std::uint8_t> || std::same_as<T, std::int8_t> || std::same_as<T, std::uint16_t> ||
                     std::same_as<T, std::int16_t> || std::same_as<T, std::uint32_t> || std::same_as<T, std::int32_t> ||
                     std::same_as<T, float>;
 
-// A parameter value of any of these types. The order is that of MAV_PARAM_TYPE.
+/// A parameter value of any of these types. The order is that of MAV_PARAM_TYPE.
 using ParamValue =
     std::variant<std::uint8_t, std::int8_t, std::uint16_t, std::int16_t, std::uint32_t, std::int32_t, float>;
 
@@ -45,7 +51,7 @@ inline constexpr unsigned param_type_number =
 
 }  // namespace detail
 
-// The float that carries `value`.
+/// The float that carries `value`.
 template <ParamType T>
 constexpr float param_to_float(T value, ParamEncoding encoding) {
   if constexpr (std::same_as<T, float>) {
@@ -59,8 +65,8 @@ constexpr float param_to_float(T value, ParamEncoding encoding) {
   }
 }
 
-// The value of type T that `carried` holds. With c_cast, a float outside the range of T gives
-// the nearest value of T, and not-a-number gives zero.
+/// The value of type T that `carried` holds. With c_cast, a float outside the range of T gives
+/// the nearest value of T, and not-a-number gives zero.
 template <ParamType T>
 constexpr T param_from_float(float carried, ParamEncoding encoding) {
   if constexpr (std::same_as<T, float>) {
@@ -84,20 +90,21 @@ constexpr T param_from_float(float carried, ParamEncoding encoding) {
   }
 }
 
-// A message that carries a parameter value: PARAM_VALUE, PARAM_SET.
+/// A message that carries a parameter value: PARAM_VALUE, PARAM_SET.
 template <class M>
 concept ParamMessage = Message<M> && requires(M msg) {
   { msg.param_value } -> std::same_as<float&>;
   requires std::is_enum_v<decltype(msg.param_type)>;
 };
 
-// Puts `value` and its type into `msg`.
+/// Puts `value` and its type into `msg`.
 template <ParamMessage M, ParamType T>
 constexpr void set_param(M& msg, T value, ParamEncoding encoding) {
   msg.param_value = param_to_float(value, encoding);
   msg.param_type = static_cast<decltype(msg.param_type)>(detail::param_type_number<T>);
 }
 
+/// Puts the value that `value` holds, and its type, into `msg`.
 template <ParamMessage M>
 constexpr void set_param(M& msg, const ParamValue& value, ParamEncoding encoding) {
   // Not std::visit: it throws for a variant without a value, which cannot happen here.
@@ -108,8 +115,8 @@ constexpr void set_param(M& msg, const ParamValue& value, ParamEncoding encoding
   }
 }
 
-// The value in `msg`, as the type that param_type names. Nothing if that type is one that
-// does not fit (64-bit, double) or is not known.
+/// The value in `msg`, as the type that param_type names. Nothing if that type is one that
+/// does not fit (64-bit, double) or is not known.
 template <ParamMessage M>
 constexpr std::optional<ParamValue> get_param(const M& msg, ParamEncoding encoding) {
   const unsigned type = static_cast<unsigned>(msg.param_type);

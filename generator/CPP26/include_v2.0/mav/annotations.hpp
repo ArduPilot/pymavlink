@@ -1,36 +1,54 @@
-// Annotations the generator puts on messages, enums and fields.
-// They are plain data; the library reads them by reflection.
+/// @file
+/// Annotations the generator puts on messages, enums and fields.
+///
+/// They are plain data. The library reads them by reflection (see reflect.hpp) and finds
+/// fields by annotation, never by name. A generated message looks like this:
+///
+///     struct [[=mav::message{.id = 111, .crc_extra = 34, .min_len = 16, .max_len = 18}]] TIMESYNC {
+///       [[=mav::wire{0}]] std::int64_t tc1;
+///       [[=mav::wire{8}]] std::int64_t ts1;
+///       [[=mav::wire{16}, =mav::extension, =mav::target_system]] mav::SystemId target_system;
+///       [[=mav::wire{17}, =mav::extension, =mav::target_component]] mav::ComponentId target_component;
+///     };
+///
+/// The struct keeps the field order of the XML; mav::wire says where each field goes in the
+/// payload, which is in another order (largest element first, extensions last).
 #pragma once
 
 #include <cstdint>
 
 namespace mav {
 
-// On a message struct.
+/// On a message struct: what identifies the message on the wire.
 struct message {
-  std::uint32_t id;
-  std::uint8_t crc_extra;
-  std::uint8_t min_len;  // payload length without extension fields
-  std::uint8_t max_len;  // payload length with all fields
+  std::uint32_t id;        ///< Message ID, 24 bits.
+  std::uint8_t crc_extra;  ///< Checksum seed derived from the message definition.
+  std::uint8_t min_len;    ///< Payload length without extension fields.
+  std::uint8_t max_len;    ///< Payload length with all fields.
 };
 
-// On every field: where it sits in the payload.
+/// On every field: where it sits in the payload.
 struct wire {
-  std::uint8_t offset;
+  std::uint8_t offset;  ///< Offset of the field's first byte in the payload.
 };
 
+/// @name Types of the tags below
+/// A tag is a value of its own type, so that reflection can ask for it by type.
+/// @{
 struct extension_t {};
 struct target_system_t {};
 struct target_component_t {};
 struct bitmask_t {};
+/// @}
 
-// Field comes after <extensions/> in the XML.
+/// Field comes after `<extensions/>` in the XML.
 inline constexpr extension_t extension{};
-// Field is the target system. It is 32 bits wide in the struct and one byte in the payload;
-// a target above 255 travels in the extended header (MAVLINK_IFLAG_TARGET32).
+/// Field is the target system. It is 32 bits wide in the struct and one byte in the payload;
+/// a target above 255 travels in the extended header (MAVLINK_IFLAG_TARGET32).
 inline constexpr target_system_t target_system{};
+/// Field is the target component.
 inline constexpr target_component_t target_component{};
-// Enum is a set of flags.
+/// Enum is a set of flags.
 inline constexpr bitmask_t bitmask{};
 
 }  // namespace mav

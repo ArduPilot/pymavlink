@@ -1,5 +1,6 @@
-// Addresses: who a message or a frame is for, and who sent a frame, without naming the
-// target fields. The fields are found by their annotations, not by their names.
+/// @file
+/// Addresses: who a message or a frame is for, and who sent a frame, without naming the
+/// target fields. The fields are found by their annotations, not by their names.
 #pragma once
 
 #include <cstdint>
@@ -29,15 +30,15 @@ consteval std::meta::info field_with(std::meta::info message) {
 
 }  // namespace detail
 
-// A message that is sent to somebody: it has a target system field.
+/// A message that is sent to somebody: it has a target system field.
 template <class M>
 concept Targeted = Message<M> && detail::field_with<target_system_t>(^^M) != std::meta::info{};
 
-// A message that also names a component of the target system.
+/// A message that also names a component of the target system.
 template <class M>
 concept ComponentTargeted = Targeted<M> && detail::field_with<target_component_t>(^^M) != std::meta::info{};
 
-// The address `msg` is for. The component is zero if the message has no such field.
+/// The address `msg` is for. The component is zero if the message has no such field.
 template <Targeted M>
 constexpr Address target(const M& msg) {
   Address to{msg.[:detail::field_with<target_system_t>(^^M):], 0};
@@ -47,7 +48,7 @@ constexpr Address target(const M& msg) {
   return to;
 }
 
-// Addresses `msg` to `to`. The component is dropped if the message has no field for it.
+/// Addresses `msg` to `to`. The component is dropped if the message has no field for it.
 template <Targeted M>
 constexpr void set_target(M& msg, Address to) {
   msg.[:detail::field_with<target_system_t>(^^M):] = to.system;
@@ -56,12 +57,12 @@ constexpr void set_target(M& msg, Address to) {
   }
 }
 
-// Who sent the frame.
+/// Who sent the frame.
 constexpr Address source_of(FrameView frame) { return {frame.system_id(), frame.component_id()}; }
 
-// The address a frame is sent to; zero means "all". The target system comes from the extended
-// header if the frame has one, else from the payload at the place `entry` names. Without an
-// entry (unknown message) only a header target can be seen.
+/// The address a frame is sent to; zero means "all". The target system comes from the extended
+/// header if the frame has one, else from the payload at the place `entry` names. Without an
+/// entry (unknown message) only a header target can be seen.
 constexpr Address target_of(FrameView frame, const Entry* entry) {
   Address target{0, 0};
   if (entry != nullptr) {

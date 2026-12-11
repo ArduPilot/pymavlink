@@ -1,5 +1,6 @@
-// SHA-256 (FIPS 180-4), with a streaming update so that a key and a frame can be hashed as
-// separate pieces without copying them together. Usable in constant expressions.
+/// @file
+/// SHA-256 (FIPS 180-4), with a streaming update so that a key and a frame can be hashed as
+/// separate pieces without copying them together. Usable in constant expressions.
 #pragma once
 
 #include <algorithm>
@@ -24,10 +25,14 @@
 
 namespace mav {
 
+/// One SHA-256 computation: update() with the data, in as many pieces as is convenient, then
+/// finish() once.
 class Sha256 {
  public:
+  /// The 256 bits of the result, first byte first.
   using Digest = std::array<std::byte, 32>;
 
+  /// Adds data to the hash.
   constexpr void update(std::span<const std::byte> data) {
     total_ += data.size();
     while (!data.empty()) {
@@ -42,7 +47,7 @@ class Sha256 {
     }
   }
 
-  // Finishes the hash. The object must not be used afterwards.
+  /// Finishes the hash. The object must not be used afterwards.
   constexpr Digest finish() {
     const std::uint64_t bits = total_ * 8;
     // Padding: a one bit, zeros up to 8 bytes short of a block, then the length in bits.

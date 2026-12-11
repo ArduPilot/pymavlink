@@ -1,6 +1,7 @@
-// Cross-checks for tests: derive the wire layout and CRC_EXTRA of a message from its struct
-// alone and compare them with the values the generator wrote into the annotations.
-// Not needed to use the library.
+/// @file
+/// Cross-checks for tests: derive the wire layout and CRC_EXTRA of a message from its struct
+/// alone and compare them with the values the generator wrote into the annotations.
+/// Not needed to use the library.
 #pragma once
 
 #include <array>
@@ -17,14 +18,16 @@
 
 namespace mav::check {
 
+/// One field of a message, as reflection sees it.
 struct Field {
-  std::string_view name;
-  std::string_view type;  // MAVLink name of the element type
-  std::size_t element_size;
-  std::size_t count;  // array length, 0 for a scalar
-  bool is_extension;
-  std::size_t offset;  // as annotated
+  std::string_view name;     ///< As in the XML.
+  std::string_view type;     ///< MAVLink name of the element type, such as "uint16_t".
+  std::size_t element_size;  ///< Size of one element on the wire.
+  std::size_t count;         ///< Array length, 0 for a scalar.
+  bool is_extension;         ///< Declared after `<extensions/>`.
+  std::size_t offset;        ///< Payload offset, as annotated.
 
+  /// Bytes the field takes in the payload.
   constexpr std::size_t size() const { return element_size * (count ? count : 1); }
 };
 
@@ -84,7 +87,7 @@ inline constexpr std::string_view type_name<double> = "double";
 
 }  // namespace detail
 
-// The fields of M in XML order.
+/// The fields of M in XML order.
 template <Message M>
 consteval std::vector<Field> fields() {
   std::vector<Field> result;
@@ -108,8 +111,8 @@ consteval std::vector<Field> fields() {
   return result;
 }
 
-// The fields of M in wire order: base fields by element size, largest first, keeping the XML
-// order among equals; then the extension fields in XML order.
+/// The fields of M in wire order: base fields by element size, largest first, keeping the XML
+/// order among equals; then the extension fields in XML order.
 template <Message M>
 consteval std::vector<Field> wire_order() {
   std::vector<Field> base;
@@ -126,7 +129,7 @@ consteval std::vector<Field> wire_order() {
   return base;
 }
 
-// True if every annotated offset and both lengths agree with the derived layout.
+/// True if every annotated offset and both lengths agree with the derived layout.
 template <Message M>
 consteval bool layout_matches() {
   std::size_t offset = 0;
@@ -143,7 +146,7 @@ consteval bool layout_matches() {
   return min_len == message_info<M>.min_len && offset == message_info<M>.max_len;
 }
 
-// CRC_EXTRA derived from the message name and its base fields, as mavparse.message_checksum().
+/// CRC_EXTRA derived from the message name and its base fields, as mavparse.message_checksum().
 template <Message M>
 consteval std::uint8_t crc_extra() {
   Crc crc;
@@ -167,7 +170,7 @@ consteval std::uint8_t crc_extra() {
   return static_cast<std::uint8_t>((crc.value() & 0xff) ^ (crc.value() >> 8));
 }
 
-// Field-by-field equality of two messages.
+/// Field-by-field equality of two messages.
 template <Message M>
 constexpr bool equal(const M& a, const M& b) {
   template for (constexpr std::meta::info field : mav::detail::fields(^^M)) {

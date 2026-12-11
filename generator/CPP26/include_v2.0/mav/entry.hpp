@@ -1,4 +1,5 @@
-// What the frame layer knows about a message without decoding it, and tables of that.
+/// @file
+/// What the frame layer knows about a message without decoding it, and tables of that.
 #pragma once
 
 #include <algorithm>
@@ -14,15 +15,17 @@
 
 namespace mav {
 
+/// What a parser or a router needs to know about one message, without its type: enough to
+/// check the CRC and to find the target. 12 bytes of constant data per message.
 struct Entry {
-  MessageId id;
-  std::uint8_t crc_extra;
-  std::uint8_t min_len;
-  std::uint8_t max_len;
-  bool has_target_system;
-  bool has_target_component;
-  std::uint8_t target_system_offset;     // in the payload; meaningful only with the flag
-  std::uint8_t target_component_offset;  // likewise
+  MessageId id;                          ///< The key a Table is sorted by.
+  std::uint8_t crc_extra;                ///< Checksum seed of the message.
+  std::uint8_t min_len;                  ///< Payload length without extension fields.
+  std::uint8_t max_len;                  ///< Payload length with all fields.
+  bool has_target_system;                ///< The message has a target system field.
+  bool has_target_component;             ///< The message has a target component field.
+  std::uint8_t target_system_offset;     ///< In the payload; meaningful only with the flag.
+  std::uint8_t target_component_offset;  ///< Likewise.
 };
 
 namespace detail {
@@ -81,11 +84,11 @@ void two_messages_share_an_id_but_differ();
 
 }  // namespace detail
 
-// The entry of one message.
+/// The entry of one message.
 template <Message M>
 inline constexpr Entry entry_of = detail::entry_of(^^M);
 
-// The entries of a list of messages, sorted by ID.
+/// The entries of a list of messages, sorted by ID.
 template <Message... Ms>
 inline constexpr std::array<Entry, sizeof...(Ms)> entries_of = [] {
   std::vector<Entry> sorted{entry_of<Ms>...};
@@ -97,18 +100,18 @@ inline constexpr std::array<Entry, sizeof...(Ms)> entries_of = [] {
   return result;
 }();
 
-// The entries of all messages of a dialect namespace, sorted by ID:
-//   mav::dialect_entries<^^mavlink::common>
+/// The entries of all messages of a dialect namespace, sorted by ID:
+///   mav::dialect_entries<^^mavlink::common>
 template <std::meta::info Namespace>
 inline constexpr std::span<const Entry> dialect_entries = std::define_static_array(detail::entries_in(Namespace));
 
-// The message structs of a dialect namespace, to loop over with `template for`.
+/// The message structs of a dialect namespace, to loop over with `template for`.
 template <std::meta::info Namespace>
 inline constexpr std::span<const std::meta::info> dialect_messages =
     std::define_static_array(detail::messages_in(Namespace));
 
-// Several sorted entry lists as one. A message that appears in more than one list is kept
-// once; two different messages with one ID do not compile.
+/// Several sorted entry lists as one. A message that appears in more than one list is kept
+/// once; two different messages with one ID do not compile.
 consteval std::span<const Entry> merge_entries(std::initializer_list<std::span<const Entry>> lists) {
   std::vector<Entry> all;
   for (std::span<const Entry> list : lists) {
@@ -127,12 +130,24 @@ consteval std::span<const Entry> merge_entries(std::initializer_list<std::span<c
   return std::define_static_array(merged);
 }
 
-// A set of entries a link understands. Does not own them; they must be sorted by ID.
+/// The set of messages a link understands. Does not own the entries; they must be sorted by
+/// ID and outlive the table. Usually built once, at compile time, from a generated dialect:
+///
+///     constexpr mav::Table table{mavlink::common::entries()};
+///
+/// or from a chosen few messages, to keep the table small:
+///
+///     constexpr mav::Table table{mav::entries_of<HEARTBEAT, COMMAND_LONG>};
 class Table {
  public:
+  /// An empty table: every message is unknown.
   constexpr Table() = default;
+  /// A table of these entries, which must be sorted by ID: mav::entries_of,
+  /// mav::dialect_entries and the entries() of a generated dialect are.
   constexpr explicit Table(std::span<const Entry> sorted_entries) : entries_(sorted_entries) {}
 
+  /// The entry of the message with this ID, or null if the table does not have it.
+  /// A binary search.
   constexpr const Entry* find(MessageId id) const {
     std::size_t low = 0;
     std::size_t high = entries_.size();
@@ -147,6 +162,7 @@ class Table {
     return (low < entries_.size() && entries_[low].id == id) ? &entries_[low] : nullptr;
   }
 
+  /// The number of messages in the table.
   constexpr std::size_t size() const { return entries_.size(); }
 
  private:

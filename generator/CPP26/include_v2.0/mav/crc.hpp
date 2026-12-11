@@ -1,9 +1,10 @@
-// CRC-16/MCRF4XX, the MAVLink checksum.
-//
-// A single byte is added with the table-free form of the C library. A run of bytes is added
-// eight at a time with eight tables (4 KiB of constant data), which is four to five times
-// faster. -DMAV_CRC_NO_TABLES leaves the tables out and adds every byte the first way.
-// Constant evaluation always uses the first way.
+/// @file
+/// CRC-16/MCRF4XX, the MAVLink checksum.
+///
+/// A single byte is added with the table-free form of the C library. A run of bytes is added
+/// eight at a time with eight tables (4 KiB of constant data), which is four to five times
+/// faster. -DMAV_CRC_NO_TABLES leaves the tables out and adds every byte the first way.
+/// Constant evaluation always uses the first way.
 #pragma once
 
 #include <array>
@@ -15,14 +16,19 @@
 
 namespace mav {
 
+/// A running CRC. Starts at the initial value; add() what the checksum covers, then read
+/// value(). For a frame that is everything after the start byte up to the end of the payload,
+/// then the CRC_EXTRA of the message.
 class Crc {
  public:
+  /// Adds one byte.
   constexpr void add(std::uint8_t byte) {
     std::uint8_t tmp = byte ^ static_cast<std::uint8_t>(value_ & 0xff);
     tmp ^= static_cast<std::uint8_t>(tmp << 4);
     value_ = static_cast<std::uint16_t>((value_ >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4));
   }
 
+  /// Adds a run of bytes.
   constexpr void add(std::span<const std::byte> bytes) {
 #if !defined(MAV_CRC_NO_TABLES)
     if !consteval {
@@ -34,6 +40,7 @@ class Crc {
     }
   }
 
+  /// The checksum of what was added so far.
   constexpr std::uint16_t value() const { return value_; }
 
  private:
