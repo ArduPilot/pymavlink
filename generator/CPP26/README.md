@@ -162,7 +162,10 @@ A frame that lies whole in the caller's buffer is not copied.
 
 **The router reads addresses only.** `Router::route()` returns a bit mask of links for a
 frame; it does not decode, copy or send. It learns where systems are from the frames it is
-given and forgets them when the caller's `tick()` says they have been silent.
+given and forgets them when the caller's `tick()` says they have been silent. Any number
+of senders may share a link, and one system may be heard on several. Rules about which
+links may talk to each other are the caller's: a mask applied to the answer. The static
+tests build the router of mavros that way, with its FCU, GCS and UAS links.
 
 **Two ways to ask what exists.** Code that must build against older and newer definitions
 needs to know at compile time whether a message, field or enumerator is there.

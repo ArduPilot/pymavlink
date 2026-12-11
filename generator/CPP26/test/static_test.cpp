@@ -635,6 +635,68 @@ constexpr bool router_table_holds() {
 }
 static_assert(router_table_holds());
 
+// A router like that of mavros: links have a kind (FCU, GCS, UAS), a frame never goes to a
+// link of the kind it came from, and one link has many peers behind it. The kinds are a mask
+// the caller applies to the answer.
+constexpr PARAM_SET param_set_to(mav::Address to) {
+  PARAM_SET msg{.target_system = static_cast<std::uint8_t>(to.system), .target_component = to.component};
+  msg.param_id.set("P");
+  return msg;
+}
+constexpr bool routes_like_mavros() {
+  enum : unsigned { fcu, gcs_udp, gcs_radio, uas };
+  constexpr mav::LinkMask fcus = 1u << fcu;
+  constexpr mav::LinkMask gcss = 1u << gcs_udp | 1u << gcs_radio;
+  constexpr mav::LinkMask uass = 1u << uas;
+  constexpr std::array<mav::LinkMask, 4> same_kind{fcus, gcss, gcss, uass};
+  mav::Router<64> router{fcus | gcss | uass};
+  const auto route = [&](const Encoded& e, unsigned from) {
+    return router.route(e.frame(), table.find(e.frame().message_id()), from) & ~same_kind[from];
+  };
+  constexpr mav::Address autopilot{1, 1}, camera{1, 100}, second_vehicle{2, 1};  // all behind the FCU link
+  constexpr mav::Address qgc{255, 190}, tablet{254, 190};                        // both on the UDP link
+  constexpr mav::Address radio_gcs{253, 1};
+  constexpr mav::Address node{1, 191};  // a program on the companion computer: the system of the autopilot
+
+  // Heartbeats are broadcasts: to every link of another kind. Each one teaches where its sender is.
+  bool ok = route(encode(heartbeat, autopilot), fcu) == (gcss | uass);
+  ok = ok && route(encode(heartbeat, camera), fcu) == (gcss | uass);
+  ok = ok && route(encode(heartbeat, second_vehicle), fcu) == (gcss | uass);
+  ok = ok && route(encode(heartbeat, qgc), gcs_udp) == (fcus | uass);  // not to the radio: a GCS link too
+  ok = ok && route(encode(heartbeat, tablet), gcs_udp) == (fcus | uass);
+  ok = ok && route(encode(heartbeat, radio_gcs), gcs_radio) == (fcus | uass);
+  ok = ok && route(encode(heartbeat, node), uas) == (fcus | gcss);
+
+  // To one peer of several on a link: that link, whoever else is there.
+  ok = ok && route(encode(param_set_to(autopilot), qgc), gcs_udp) == fcus;
+  ok = ok && route(encode(param_set_to(camera), qgc), gcs_udp) == fcus;
+  ok = ok && route(encode(param_set_to(second_vehicle), radio_gcs), gcs_radio) == fcus;
+  ok = ok && route(encode(param_set_to(tablet), autopilot), fcu) == 1u << gcs_udp;
+  ok = ok && route(encode(param_set_to(radio_gcs), second_vehicle), fcu) == 1u << gcs_radio;
+  // One system on two links: a component is found where it is, the whole system on both.
+  ok = ok && route(encode(param_set_to(node), qgc), gcs_udp) == uass;
+  ok = ok && route(encode(param_set_to({1, 0}), qgc), gcs_udp) == (fcus | uass);
+  ok = ok && route(encode(param_set_to(autopilot), node), uas) == fcus;
+  // Between peers of one link, and between links of one kind: nowhere.
+  ok = ok && route(encode(param_set_to(autopilot), second_vehicle), fcu) == 0;
+  ok = ok && route(encode(param_set_to(tablet), qgc), gcs_udp) == 0;
+  ok = ok && route(encode(param_set_to(qgc), radio_gcs), gcs_radio) == 0;
+  // To somebody never heard: nowhere.
+  ok = ok && route(encode(param_set_to({42, 1}), qgc), gcs_udp) == 0;
+
+  // The tablet leaves: two ticks later it is forgotten, the others on its link are not.
+  for (int round = 0; round < 2; ++round) {
+    router.tick();
+    for (const mav::Address peer : {autopilot, camera, second_vehicle}) {
+      router.learn(peer, fcu);
+    }
+    router.learn(qgc, gcs_udp);
+  }
+  ok = ok && route(encode(param_set_to(tablet), autopilot), fcu) == 0;
+  return ok && route(encode(param_set_to(qgc), autopilot), fcu) == 1u << gcs_udp;
+}
+static_assert(routes_like_mavros());
+
 // Text, for logs. Each form is compared with the exact text expected; float fields can be
 // written only at run time and are covered by the test against pymavlink.
 template <std::size_t N = 512>
