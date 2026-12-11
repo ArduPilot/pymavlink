@@ -5,6 +5,14 @@
 //   interop_py echo           reads frames as hex lines, prints "<sequence> <system> <component> <text>"
 //   interop_py text           reads frames as hex lines, prints each message as JSON with numbers
 //                             for enums, as JSON with names, as YAML, and then an empty line
+//   interop_py sign <count> <key> <link id> <timestamp>
+//                             as emit, with every frame signed; the timestamp grows by one a frame
+//   interop_py verify <key> <link id> <timestamp>
+//                             reads frames as hex lines and passes them through one receiver that
+//                             has this signing state; prints "<signature status> <timestamp of the
+//                             receiver afterwards>" for each
+//
+// <key> is the 32 bytes of the signing key in hex.
 //
 // <text> is the message spelt out field by field in XML order, "NAME field=value ...":
 // integers and enums in decimal, float as f + its 32 bits in hex, double as d + 64 bits,
@@ -25,6 +33,7 @@
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
 #include "mav/parser.hpp"
+#include "mav/signing.hpp"
 #include "mav/text.hpp"
 #include "mav/visit.hpp"
 
@@ -149,7 +158,7 @@ std::string hex(std::span<const std::byte> bytes) {
 }
 
 template <std::meta::info Dialect>
-void emit(Random& r, int count) {
+void emit(Random& r, int count, mav::SigningLink* signing = nullptr) {
   template for (constexpr std::meta::info type : mav::dialect_messages<Dialect>) {
     using M = typename[:type:];
     for (int i = 0; i < count; ++i) {
@@ -165,7 +174,7 @@ void emit(Random& r, int count) {
                               static_cast<std::uint8_t>(r.next())};
       const std::uint8_t sequence = static_cast<std::uint8_t>(r.next());
       std::array<std::byte, mav::max_frame_size> frame{};
-      const std::size_t size = mav::encode(msg, from, sequence, frame);
+      const std::size_t size = mav::encode(msg, from, sequence, frame, signing);
       std::printf("%s %u %u %u %s\n", hex(std::span(frame).first(size)).c_str(), sequence, from.system, from.component,
                   text_of(msg).c_str());
     }
@@ -225,6 +234,34 @@ int echo() {
   return 0;
 }
 
+mav::SigningLink signing_link(const char* key_hex, const char* link_id, const char* timestamp) {
+  mav::SigningLink link{};
+  const std::string hex = key_hex;
+  for (std::size_t i = 0; i < link.key.size() && 2 * i + 1 < hex.size(); ++i) {
+    link.key[i] = static_cast<std::byte>(std::stoi(hex.substr(2 * i, 2), nullptr, 16));
+  }
+  link.link_id = static_cast<std::uint8_t>(std::atoi(link_id));
+  link.timestamp = std::strtoull(timestamp, nullptr, 10);
+  return link;
+}
+
+// Signature checks, by one receiver for the whole input: what it saw before decides whether
+// a frame is new or replayed.
+int verify(mav::SigningLink link) {
+  constexpr mav::Table table{mavlink::common::entries()};
+  mav::Receiver<16> receiver{table, &link};
+  std::string line;
+  while (std::getline(std::cin, line)) {
+    const auto [bytes, size] = from_hex(line);
+    std::string status = "NOTHING";
+    const auto on_frame = [&](const mav::Received& received) { status = mav::enumerator_name(received.signature); };
+    receiver.feed(std::span<const std::byte>(bytes).first(size), on_frame);
+    receiver.flush(on_frame);
+    std::printf("%s %llu\n", status.c_str(), static_cast<unsigned long long>(link.timestamp));
+  }
+  return 0;
+}
+
 // The text forms (mav/text.hpp), by way of the run-time dispatch (mav/visit.hpp).
 int text() {
   std::string line;
@@ -264,6 +301,19 @@ int main(int argc, char** argv) {
   if (argc == 2 && std::strcmp(argv[1], "text") == 0) {
     return text();
   }
-  std::fprintf(stderr, "usage: interop_py emit <count> | interop_py echo | interop_py text\n");
+  if (argc == 6 && std::strcmp(argv[1], "sign") == 0) {
+    Random r;
+    mav::SigningLink link = signing_link(argv[3], argv[4], argv[5]);
+    emit<^^mavlink::minimal>(r, std::atoi(argv[2]), &link);
+    emit<^^mavlink::standard>(r, std::atoi(argv[2]), &link);
+    emit<^^mavlink::common>(r, std::atoi(argv[2]), &link);
+    return 0;
+  }
+  if (argc == 5 && std::strcmp(argv[1], "verify") == 0) {
+    return verify(signing_link(argv[2], argv[3], argv[4]));
+  }
+  std::fprintf(stderr,
+               "usage: interop_py emit <count> | echo | text | sign <count> <key> <link id> <timestamp> | "
+               "verify <key> <link id> <timestamp>\n");
   return 2;
 }

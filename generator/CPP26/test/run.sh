@@ -70,7 +70,7 @@ $cxx -std=c++26 -freflection -Wall -Wextra -Wno-missing-field-initializers -O2 -
 "$build/example" >/dev/null
 echo "example: ok"
 
-# The whole common dialect against pymavlink, both directions, and its text forms.
+# The whole common dialect against pymavlink, both directions, its text forms, and signing.
 mavgen --lang Python3 --wire-protocol 2.0 -o "$build/py/common_dialect.py" "$xml/common.xml"
 $cxx -std=c++26 -freflection -Wall -Wextra -O1 -I"$build/cpp26" "$here/test/interop_py.cpp" -o "$build/interop_py"
 python3 "$here/test/interop_py.py" "$build/interop_py" "$build/py/common_dialect.py" 50

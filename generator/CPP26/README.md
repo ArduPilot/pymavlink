@@ -212,7 +212,7 @@ The `cpp26-tests` job of `.github/workflows/test.yml` runs it on Ubuntu 26.10 wi
 | `interop_c.cpp` | random messages against the generated C library: same bytes, each side parses the other; signed frames; parameter union |
 | `parser_c.cpp` | random noisy streams: every undamaged frame is found, compared with a reference scan and the C parser |
 | `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each |
-| `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions; its JSON against the values sent and its YAML against the JSON |
+| `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions; its JSON against the values sent and its YAML against the JSON; signing: the same bytes from both, and the same verdict from both receivers on new, replayed, old, damaged, wrongly keyed and unsigned frames |
 | `fuzz.cpp` | streams built from arbitrary bytes: the frames found do not depend on how the stream is cut, every byte is accounted for, every message decodes, encodes back and writes as clean text |
 | `all_dialects_test.cpp` | all dialects of `all.xml` compile together |
 | `router_test.cpp` | the router's table against a model; prints a throughput figure |
@@ -247,7 +247,6 @@ never run.
 - Fuzzing with coverage feedback. `test/fuzz.cpp` has the entry point fuzzers call, but so
   far it has only been run with random inputs under the address and undefined-behaviour
   sanitizers: libFuzzer needs Clang, and AFL++ needs its GCC plugin built for this GCC.
-- Signing against pymavlink.
 - A Cortex-M measurement: there is no `arm-none-eabi` GCC 16 to hand yet.
 - Helpers for further sub-protocols; `mav/param.hpp` is the only one.
 - Messages that use `char[N]` for raw bytes (`PARAM_EXT_SET.param_value`) get `chars<N>`

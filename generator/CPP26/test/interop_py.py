@@ -9,6 +9,12 @@ Compares the C++26 library with pymavlink, in both directions, for every message
   3. The C++ side writes the messages of step 2 as JSON and as YAML (mav/text.hpp). The JSON
      must hold the values pymavlink sent; the YAML must read back as the same data as the JSON.
      The YAML part needs PyYAML and is skipped without it.
+  4. Signing. The C++ side signs random messages: pymavlink must accept each frame and, signing
+     the same message with the same key, link ID and timestamp, must produce the same bytes.
+     Then pymavlink signs: new frames, replayed ones, old ones, damaged ones, ones signed with
+     another key and unsigned ones, from several senders. One pymavlink receiver and one C++
+     receiver see them in the same order; they must accept the same frames and end every step
+     with the same timestamp.
 
 Usage: interop_py.py <interop_py program> <generated Python dialect module> [count per message]
 
@@ -173,6 +179,115 @@ def check_text(cls, values, block, fail):
     return None
 
 
+SIGNING_KEY = bytes(range(101, 133))
+OTHER_KEY = bytes(range(1, 33))
+ONE_MINUTE = 60 * 100 * 1000  # in the 10 microsecond units of the signing timestamp
+
+
+def check_signing_from_cpp(tool, dialect, count, fail):
+    '''frames signed by the C++ side: pymavlink accepts them and signs to the same bytes'''
+    link_id, first_timestamp = 7, 123456789012
+    lines = subprocess.run([tool, 'sign', str(count), SIGNING_KEY.hex(), str(link_id), str(first_timestamp)],
+                           check=True, capture_output=True, text=True).stdout.splitlines()
+    for index, line in enumerate(lines):
+        frame_hex, sequence, system, component, text = line.split(' ', 4)
+        frame = bytes.fromhex(frame_hex)
+        name = text.split(' ', 1)[0]
+        receiver = dialect.MAVLink(None)
+        receiver.signing.secret_key = SIGNING_KEY
+        try:
+            msg = receiver.decode(bytearray(frame))
+        except dialect.MAVError as error:
+            fail(name, 'pymavlink refused a frame signed by C++: %s' % error)
+            continue
+        if not msg.get_signed() or receiver.signing.goodsig_count != 1:
+            fail(name, 'pymavlink did not see a good signature')
+        if (msg.get_link_id(), receiver.signing.timestamp) != (link_id, first_timestamp + index):
+            fail(name, 'pymavlink read another link ID or timestamp')
+        sender = dialect.MAVLink(None, srcSystem=int(system), srcComponent=int(component))
+        sender.seq = int(sequence)
+        sender.signing.secret_key = SIGNING_KEY
+        sender.signing.link_id = link_id
+        sender.signing.timestamp = first_timestamp + index
+        sender.signing.sign_outgoing = True
+        again = msg.pack(sender)
+        if again != frame:
+            fail(name, 'pymavlink signs the same message differently\n  C++:    %s\n  Python: %s' % (frame_hex, again.hex()))
+    return len(lines)
+
+
+def check_signature_rules(tool, dialect, rng, steps, fail):
+    '''frames signed by pymavlink, good and bad, through one receiver on each side'''
+    receiver_time = 500000000000
+    receiver = dialect.MAVLink(None)
+    receiver.signing.secret_key = SIGNING_KEY
+    receiver.signing.timestamp = receiver_time
+    classes = list(dialect.mavlink_map.values())
+    senders = [(rng.choice([rng.randint(1, 255), rng.randint(256, 2**32 - 1)]), rng.randint(1, 255), rng.randint(0, 255))
+               for _ in range(8)]
+    # How far behind the receiver the first frame of a sender is: a minute is allowed, more is not.
+    lags = [0, 1, ONE_MINUTE - 1, ONE_MINUTE, ONE_MINUTE + 1, 10 * ONE_MINUTE, -5, -ONE_MINUTE]
+    # Every one of them is tried once on a sender of its own, before the random steps.
+    first_frames = [((1000 + i, 1, i), lag) for i, lag in enumerate(lags)]
+    frames, kinds, accepted, timestamps = [], [], [], []
+    for _ in range(steps):
+        kind = rng.choice(['new', 'new', 'new', 'replayed', 'damaged', 'other key', 'unsigned'])
+        (system, component, link_id), lag = rng.choice(senders), rng.choice(lags)
+        if first_frames:
+            (system, component, link_id), lag = first_frames.pop()
+            kind = 'new'
+        last = receiver.signing.stream_timestamps.get((link_id, system, component))
+        if last is None:
+            timestamp = receiver.signing.timestamp - lag
+            if kind in ('new', 'replayed'):
+                kind = 'new' if lag <= ONE_MINUTE else 'too old'
+        elif kind == 'replayed':
+            timestamp = last - rng.choice([0, 0, 1, 1000])
+        else:
+            timestamp = last + rng.choice([1, 1, 2, 1000, 3 * ONE_MINUTE])
+        cls = rng.choice(classes)
+        sender = dialect.MAVLink(None, srcSystem=system, srcComponent=component)
+        sender.seq = rng.randint(0, 255)
+        sender.signing.secret_key = OTHER_KEY if kind == 'other key' else SIGNING_KEY
+        sender.signing.link_id = link_id
+        sender.signing.timestamp = timestamp
+        sender.signing.sign_outgoing = kind != 'unsigned'
+        frame = bytearray(cls(*random_values(rng, cls)).pack(sender))
+        if kind == 'damaged':
+            # anywhere in the signature block: link ID, timestamp or the hash itself
+            frame[-rng.randint(1, 13)] ^= 1 << rng.randrange(8)
+        try:
+            receiver.decode(bytearray(frame))
+            ok = True
+        except dialect.MAVError:
+            ok = False
+        frames.append(bytes(frame))
+        kinds.append(kind)
+        accepted.append(ok)
+        timestamps.append(receiver.signing.timestamp)
+
+    lines = subprocess.run([tool, 'verify', SIGNING_KEY.hex(), '1', str(receiver_time)], check=True, capture_output=True,
+                           text=True, input=''.join(frame.hex() + '\n' for frame in frames)).stdout.splitlines()
+    if len(lines) != len(frames):
+        fail('verify', '%d frames sent, %d lines back' % (len(frames), len(lines)))
+    # what the C++ side may say about each kind of frame; a damaged frame may also look old
+    allowed = {'new': {'good'}, 'replayed': {'replayed'}, 'too old': {'too_old'}, 'unsigned': {'unsigned_frame'},
+               'damaged': {'bad', 'replayed', 'too_old'}, 'other key': {'bad', 'replayed', 'too_old'}}
+    seen = {}
+    for index, (line, kind, ok, timestamp) in enumerate(zip(lines, kinds, accepted, timestamps)):
+        status, cpp_timestamp = line.split(' ')
+        seen[status] = seen.get(status, 0) + 1
+        if (status == 'good') != ok:
+            fail('verify', 'frame %d (%s): pymavlink %s it, C++ says %s' % (
+                index, kind, 'accepted' if ok else 'refused', status))
+        elif status not in allowed[kind]:
+            fail('verify', 'frame %d (%s): C++ says %s' % (index, kind, status))
+        elif int(cpp_timestamp) != timestamp:
+            fail('verify', 'frame %d (%s): receiver timestamps differ, pymavlink %d, C++ %s' % (
+                index, kind, timestamp, cpp_timestamp))
+    return seen
+
+
 def main():
     tool, dialect_path = sys.argv[1], sys.argv[2]
     count = int(sys.argv[3]) if len(sys.argv) > 3 else 50
@@ -245,6 +360,13 @@ def main():
         len(dialect.mavlink_map), len(emitted), len(sent), failures))
     print('text: %d messages as JSON against the values sent, %s; %d failures in all' % (
         len(blocks), 'as YAML against the JSON' if yaml is not None else 'YAML not checked (no PyYAML)', failures))
+
+    # 4. Signing.
+    signed = check_signing_from_cpp(tool, dialect, max(1, count // 10), fail)
+    seen = check_signature_rules(tool, dialect, rng, 4000, fail)
+    print('signing: %d frames signed by C++ accepted and signed alike by pymavlink; 4000 frames signed by pymavlink '
+          'judged alike by both (%s); %d failures in all' % (
+              signed, ', '.join('%d %s' % (seen[status], status) for status in sorted(seen)), failures))
     return 1 if failures else 0
 
 
