@@ -11,6 +11,12 @@ namespace mav {
 using SystemId = std::uint32_t;
 using ComponentId = std::uint8_t;
 
+// A message ID (24 bits on the wire). A type of its own, so that it cannot be mixed up with
+// a system ID or any other number: there is no conversion from or to integers except an
+// explicit one, MessageId{253} and std::to_underlying(id). For a message type M, use
+// mav::id_of<M>.
+enum class MessageId : std::uint32_t {};
+
 // A char[N] field. On the wire a string shorter than N is NUL-terminated and a string of
 // exactly N characters has no terminator. Some fields are documented as always terminated;
 // the XML does not say which, so the caller picks the setter.

@@ -6,6 +6,7 @@
 #include <type_traits>
 
 #include "annotations.hpp"
+#include "types.hpp"
 
 namespace mav {
 
@@ -35,5 +36,8 @@ concept Message = std::is_aggregate_v<M> && detail::has_annotation<message>(^^M)
 
 template <Message M>
 inline constexpr message message_info = detail::annotation<message>(^^M);
+
+template <Message M>
+inline constexpr MessageId id_of = MessageId{message_info<M>.id};
 
 }  // namespace mav

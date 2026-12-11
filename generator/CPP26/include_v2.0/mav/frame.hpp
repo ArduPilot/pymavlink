@@ -87,7 +87,7 @@ class FrameView {
     return detail::load_le(&bytes_[5], (incompat_flags() & iflag_sysid32) ? 4 : 1);
   }
   constexpr ComponentId component_id() const { return byte(layout().component); }
-  constexpr std::uint32_t message_id() const { return detail::load_le(&bytes_[layout().message_id], 3); }
+  constexpr MessageId message_id() const { return MessageId{detail::load_le(&bytes_[layout().message_id], 3)}; }
 
   // The target system from the extended header, if the frame has one.
   constexpr std::optional<SystemId> header_target() const {

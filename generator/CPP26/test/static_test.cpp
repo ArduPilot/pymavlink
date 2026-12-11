@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <span>
+#include <utility>
 
 #include "common_sample.hpp"
 #include "mav/check.hpp"
@@ -61,7 +62,7 @@ constexpr HEARTBEAT heartbeat{
 static_assert(round_trips(heartbeat));
 static_assert(encode(heartbeat).size == 10 + 9 + 2);
 static_assert(encode(heartbeat).frame().sequence() == 7);
-static_assert(encode(heartbeat).frame().message_id() == 0);
+static_assert(encode(heartbeat).frame().message_id() == mav::id_of<HEARTBEAT>);
 
 // Exact bytes, as the C library produces them on a little-endian host. A round trip alone
 // would not notice a byte order that is wrong in both directions.
@@ -156,15 +157,18 @@ static_assert(small_buffer_is_refused());
 // Entry table, built by reflecting over the dialect namespace.
 constexpr std::span<const mav::Entry> entries = mav::dialect_entries<^^mavlink::common>;
 static_assert(entries.size() == 5);
-static_assert(entries[0].id == 0 && entries[1].id == 23 && entries[2].id == 31 && entries[3].id == 111 && entries[4].id == 253);
-static_assert(mav::entries_of<STATUSTEXT, HEARTBEAT>[0].id == 0);  // sorted, whatever the order given
+static_assert(entries[0].id == mav::id_of<HEARTBEAT> && entries[1].id == mav::id_of<PARAM_SET> &&
+              entries[2].id == mav::id_of<ATTITUDE_QUATERNION> && entries[3].id == mav::id_of<TIMESYNC> &&
+              entries[4].id == mav::id_of<STATUSTEXT>);
+static_assert(mav::id_of<STATUSTEXT> == mav::MessageId{253});
+static_assert(mav::entries_of<STATUSTEXT, HEARTBEAT>[0].id == mav::id_of<HEARTBEAT>);  // sorted, whatever the order given
 static_assert(!mav::entry_of<HEARTBEAT>.has_target_system);
 static_assert(mav::entry_of<TIMESYNC>.has_target_system && mav::entry_of<TIMESYNC>.target_system_offset == 16);
 static_assert(mav::entry_of<TIMESYNC>.has_target_component && mav::entry_of<TIMESYNC>.target_component_offset == 17);
 static_assert(mav::entry_of<PARAM_SET>.crc_extra == 168 && mav::entry_of<PARAM_SET>.max_len == 23);
 constexpr mav::Table table{entries};
-static_assert(table.find(111)->crc_extra == 34);
-static_assert(table.find(1) == nullptr && table.find(254) == nullptr);
+static_assert(table.find(mav::id_of<TIMESYNC>)->crc_extra == 34);
+static_assert(table.find(mav::MessageId{1}) == nullptr && table.find(mav::MessageId{254}) == nullptr);
 
 // Parser: a stream of three frames with garbage around them gives the same three frames
 // wherever the stream is cut in two.
@@ -205,7 +209,7 @@ constexpr std::uint64_t ids_when_cut_at(std::size_t cut) {
   std::uint64_t ids = 1;
   bool all_good = true;
   const auto on_frame = [&](const mav::Received& r) {
-    ids = ids * 1000 + r.frame.message_id();
+    ids = ids * 1000 + std::to_underlying(r.frame.message_id());
     all_good = all_good && r.crc == mav::CrcStatus::good && r.entry != nullptr;
   };
   parser.feed(all.first(cut), on_frame);

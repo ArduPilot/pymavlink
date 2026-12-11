@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <initializer_list>
 #include <meta>
 #include <span>
 #include <vector>
@@ -13,7 +14,7 @@
 namespace mav {
 
 struct Entry {
-  std::uint32_t id;
+  MessageId id;
   std::uint8_t crc_extra;
   std::uint8_t min_len;
   std::uint8_t max_len;
@@ -27,7 +28,11 @@ namespace detail {
 
 consteval Entry entry_of(std::meta::info type) {
   const message info = annotation<message>(type);
-  Entry entry{.id = info.id, .crc_extra = info.crc_extra, .min_len = info.min_len, .max_len = info.max_len};
+  Entry entry{};
+  entry.id = MessageId{info.id};
+  entry.crc_extra = info.crc_extra;
+  entry.min_len = info.min_len;
+  entry.max_len = info.max_len;
   for (std::meta::info field :
        std::meta::nonstatic_data_members_of(type, std::meta::access_context::unchecked())) {
     if (has_annotation<target_system_t>(field)) {
@@ -50,17 +55,29 @@ consteval void sort_by_id(std::vector<Entry>& entries) {
   }
 }
 
-// Entries of every message struct declared directly in a namespace, sorted by ID.
-consteval std::vector<Entry> entries_in(std::meta::info name_space) {
-  std::vector<Entry> entries;
+// Every message struct declared directly in a namespace, in declaration order.
+consteval std::vector<std::meta::info> messages_in(std::meta::info name_space) {
+  std::vector<std::meta::info> messages;
   for (std::meta::info member : std::meta::members_of(name_space, std::meta::access_context::unchecked())) {
     if (std::meta::is_type(member) && !std::meta::is_type_alias(member) && has_annotation<message>(member)) {
-      entries.push_back(entry_of(member));
+      messages.push_back(member);
     }
+  }
+  return messages;
+}
+
+// Their entries, sorted by ID.
+consteval std::vector<Entry> entries_in(std::meta::info name_space) {
+  std::vector<Entry> entries;
+  for (std::meta::info type : messages_in(name_space)) {
+    entries.push_back(entry_of(type));
   }
   sort_by_id(entries);
   return entries;
 }
+
+// Not constexpr on purpose: reaching it during constant evaluation stops the build.
+void two_messages_share_an_id_but_differ();
 
 }  // namespace detail
 
@@ -85,13 +102,42 @@ inline constexpr std::array<Entry, sizeof...(Ms)> entries_of = [] {
 template <std::meta::info Namespace>
 inline constexpr std::span<const Entry> dialect_entries = std::define_static_array(detail::entries_in(Namespace));
 
+// The message structs of a dialect namespace, to loop over with `template for`.
+template <std::meta::info Namespace>
+inline constexpr std::span<const std::meta::info> dialect_messages =
+    std::define_static_array(detail::messages_in(Namespace));
+
+// Several sorted entry lists as one. A message that appears in more than one list is kept
+// once; two different messages with one ID do not compile.
+consteval std::span<const Entry> merge_entries(std::initializer_list<std::span<const Entry>> lists) {
+  std::vector<Entry> merged;
+  for (std::span<const Entry> list : lists) {
+    for (const Entry& entry : list) {
+      bool known = false;
+      for (const Entry& have : merged) {
+        if (have.id == entry.id) {
+          known = true;
+          if (have.crc_extra != entry.crc_extra || have.max_len != entry.max_len) {
+            detail::two_messages_share_an_id_but_differ();
+          }
+        }
+      }
+      if (!known) {
+        merged.push_back(entry);
+      }
+    }
+  }
+  detail::sort_by_id(merged);
+  return std::define_static_array(merged);
+}
+
 // A set of entries a link understands. Does not own them; they must be sorted by ID.
 class Table {
  public:
   constexpr Table() = default;
   constexpr explicit Table(std::span<const Entry> sorted_entries) : entries_(sorted_entries) {}
 
-  constexpr const Entry* find(std::uint32_t id) const {
+  constexpr const Entry* find(MessageId id) const {
     std::size_t low = 0;
     std::size_t high = entries_.size();
     while (low < high) {

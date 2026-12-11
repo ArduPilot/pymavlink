@@ -178,7 +178,7 @@ constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target) {
 
 // The part of decode() that is the same for every message: checks the message ID and copies
 // the payload to `out`, cutting it or padding it with zeros to out.size().
-[[gnu::noinline]] constexpr bool open_payload(FrameView frame, std::uint32_t message_id, std::span<std::byte> out) {
+[[gnu::noinline]] constexpr bool open_payload(FrameView frame, MessageId message_id, std::span<std::byte> out) {
   if (frame.message_id() != message_id) {
     return false;
   }
@@ -231,7 +231,7 @@ enum class DecodeError : std::uint8_t {
 template <Message M>
 constexpr std::expected<M, DecodeError> decode(FrameView frame) {
   std::array<std::byte, message_info<M>.max_len> payload;
-  if (!detail::open_payload(frame, message_info<M>.id, payload)) {
+  if (!detail::open_payload(frame, id_of<M>, payload)) {
     return std::unexpected(DecodeError::wrong_message_id);
   }
 

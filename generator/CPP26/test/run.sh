@@ -18,3 +18,9 @@ for t in interop_c parser_c; do
     g++ $flags -O2 -Wno-address-of-packed-member -isystem "$build/c" "$here/test/$t.cpp" -o "$build/$t"
     "$build/$t"
 done
+
+# The generator: the whole common dialect against the C library.
+(cd "$here/../../.." && python3 -m pymavlink.tools.mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26" "$xml/common.xml" >/dev/null)
+g++ -std=c++26 -freflection -Wall -Wextra -O2 -Wno-address-of-packed-member -I"$build/cpp26" -isystem "$build/c" \
+    "$here/test/dialect_test.cpp" -o "$build/dialect_test"
+"$build/dialect_test"
