@@ -13,7 +13,7 @@
 #include <utility>
 #include <vector>
 
-#include "common_sample.hpp"
+#include "common.hpp"
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
 #include "mav/parser.hpp"
@@ -171,7 +171,7 @@ void measure() {
     ++sent;
   }
 
-  constexpr mav::Table table{mav::dialect_entries<^^mavlink::common>};
+  constexpr mav::Table table{mavlink::common::entries()};
   constexpr std::size_t chunk = 4096;
   for (int pass = 0; pass < 3; ++pass) {
     mav::Parser parser{table};

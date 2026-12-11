@@ -12,7 +12,7 @@
 #include <span>
 #include <string>
 
-#include "common_sample.hpp"
+#include "common.hpp"
 #include "mav/check.hpp"
 #include "mav/codec.hpp"
 #include "mav/param.hpp"

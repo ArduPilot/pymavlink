@@ -100,12 +100,15 @@ inline constexpr std::array<Entry, sizeof...(Ms)> entries_of = [] {
   return result;
 }();
 
-/// The entries of all messages of a dialect namespace, sorted by ID:
+/// The entries of the messages defined in one dialect namespace, sorted by ID:
 ///   mav::dialect_entries<^^mavlink::common>
+/// Messages of the dialects it includes are not among them (HEARTBEAT belongs to `minimal`);
+/// the entries() function of a generated dialect gives the whole set.
 template <std::meta::info Namespace>
 inline constexpr std::span<const Entry> dialect_entries = std::define_static_array(detail::entries_in(Namespace));
 
-/// The message structs of a dialect namespace, to loop over with `template for`.
+/// The message structs defined in one dialect namespace, to loop over with `template for`.
+/// As above, without the messages of included dialects.
 template <std::meta::info Namespace>
 inline constexpr std::span<const std::meta::info> dialect_messages =
     std::define_static_array(detail::messages_in(Namespace));

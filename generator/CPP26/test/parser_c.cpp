@@ -19,7 +19,7 @@
 #include <string>
 #include <vector>
 
-#include "common_sample.hpp"
+#include "common.hpp"
 #include "mav/entry.hpp"
 #include "mav/parser.hpp"
 
@@ -116,7 +116,7 @@ Stream random_stream(Random& r) {
   return s;
 }
 
-constexpr mav::Table table{mav::dialect_entries<^^mavlink::common>};
+constexpr mav::Table table{mavlink::common::entries()};
 
 // Our parser over `stream`, fed in chunks of random size up to `max_chunk`.
 std::vector<Bytes> parse_ours(const Bytes& stream, Random& r, std::size_t max_chunk, bool& all_good) {

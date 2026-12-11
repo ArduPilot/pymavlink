@@ -5,7 +5,7 @@
 #include <string_view>
 #include <utility>
 
-#include "common_sample.hpp"
+#include "common.hpp"
 #include "mav/check.hpp"
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
@@ -173,12 +173,13 @@ constexpr bool small_buffer_is_refused() {
 }
 static_assert(small_buffer_is_refused());
 
-// Entry table, built by reflecting over the dialect namespace.
-constexpr std::span<const mav::Entry> entries = mav::dialect_entries<^^mavlink::common>;
-static_assert(entries.size() == 5);
-static_assert(entries[0].id == mav::id_of<HEARTBEAT> && entries[1].id == mav::id_of<PARAM_SET> &&
-              entries[2].id == mav::id_of<ATTITUDE_QUATERNION> && entries[3].id == mav::id_of<TIMESYNC> &&
-              entries[4].id == mav::id_of<STATUSTEXT>);
+// Entry tables. A dialect's own messages are found by reflecting over its namespace;
+// entries() of a generated dialect adds those of the dialects it includes.
+static_assert(mav::dialect_entries<^^mavlink::minimal>.size() == 1 &&
+              mav::dialect_entries<^^mavlink::minimal>[0].id == mav::id_of<HEARTBEAT>);
+constexpr std::span<const mav::Entry> entries = mavlink::common::entries();
+static_assert(entries.size() > mav::dialect_entries<^^mavlink::common>.size());
+static_assert(std::ranges::is_sorted(entries, {}, &mav::Entry::id) && entries[0].id == mav::id_of<HEARTBEAT>);
 static_assert(mav::id_of<STATUSTEXT> == mav::MessageId{253});
 static_assert(mav::entries_of<STATUSTEXT, HEARTBEAT>[0].id ==
               mav::id_of<HEARTBEAT>);  // sorted, whatever the order given
@@ -188,7 +189,7 @@ static_assert(mav::entry_of<TIMESYNC>.has_target_component && mav::entry_of<TIME
 static_assert(mav::entry_of<PARAM_SET>.crc_extra == 168 && mav::entry_of<PARAM_SET>.max_len == 23);
 constexpr mav::Table table{entries};
 static_assert(table.find(mav::id_of<TIMESYNC>)->crc_extra == 34);
-static_assert(table.find(mav::MessageId{1}) == nullptr && table.find(mav::MessageId{254}) == nullptr);
+static_assert(!table.find(mav::MessageId{3}) && !table.find(mav::MessageId{0xffffff}));
 
 // Parser: a stream of three frames with garbage around them gives the same three frames
 // wherever the stream is cut in two.
@@ -466,9 +467,9 @@ static_assert(mav::param_from_float<std::uint8_t>(300.0f, mav::ParamEncoding::c_
 constexpr bool param_variant_works() {
   PARAM_SET msg{};
   mav::set_param(msg, mav::ParamValue{std::int16_t{-7}}, mav::ParamEncoding::bytewise);
-  bool ok = msg.param_type == MAV_PARAM_TYPE{4} /* INT16 */ &&
+  bool ok = msg.param_type == MAV_PARAM_TYPE::INT16 &&
             mav::get_param(msg, mav::ParamEncoding::bytewise) == mav::ParamValue{std::int16_t{-7}};
-  msg.param_type = MAV_PARAM_TYPE{8};  // INT64: does not fit a float
+  msg.param_type = MAV_PARAM_TYPE::INT64;  // does not fit a float
   return ok && !mav::get_param(msg, mav::ParamEncoding::bytewise);
 }
 static_assert(param_variant_works());
