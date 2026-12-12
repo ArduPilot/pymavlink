@@ -264,7 +264,8 @@ On a Ryzen 7 9700X, GCC 16.2, `-O2`, one core:
   No sockets and no copying to output links are in this figure.
 - Encoding an `ATTITUDE_QUATERNION`: 62 ns. Signing adds about 305 ns with the portable
   hash and about 100 ns with the SHA instructions.
-- Sizes on x86-64: `Sender` 24 bytes, `Parser` 328, `Receiver<16>` 600, `Router<64>` 1296.
+- Sizes on x86-64: `Sender` 24 bytes, `Parser` 336, `Receiver<16>` 632, `Receiver<0>` 384
+  (senders remembered elsewhere), `Router<64>` 1304.
 - Including the generated `common.hpp` takes 0.45 s; building the table of all 390 messages
   of `all.xml` takes 2.6 s.
 - Text: JSON for two messages is 8 KiB of code at `-Os`; for all 235 messages of `common`
@@ -289,5 +290,7 @@ never run.
 - Helpers for further sub-protocols; `mav/param.hpp` is the only one.
 - Messages that use `char[N]` for raw bytes (`PARAM_EXT_SET.param_value`) get `chars<N>`
   like text.
+- Names are those of the XML, and some are macros elsewhere: the enumerators `ERROR`,
+  `NO_ERROR` and `DEBUG`, the fields `min` and `max`. `windows.h` and `-DDEBUG` break them.
 - The `<ENUM>_ENUM_END` entries of the C library are not generated: they are not values of
   the enum, and reflection can list an enum's entries where a count is needed.
