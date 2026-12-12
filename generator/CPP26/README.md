@@ -21,7 +21,8 @@ python3 -m pymavlink.tools.mavgen --lang C++26 --wire-protocol 2.0 -o out messag
 #include "mav/codec.hpp"
 #include "mav/parser.hpp"
 
-using namespace mavlink::common;
+using namespace mavlink::common;       // the enums
+using namespace mavlink::common::msg;  // the messages
 
 constexpr mav::Table table{mavlink::common::entries()};  // built at compile time
 
@@ -54,10 +55,10 @@ allocate, does not throw and builds with `-fno-exceptions -fno-rtti`.
 
 For each dialect `<name>`:
 
-- `<name>.hpp`: the enums and message structs in `namespace mavlink::<name>`, with
-  using-declarations for everything the included dialects define, so user code names a
-  message through the dialect it builds against and does not break when a message moves
-  between dialects.
+- `<name>.hpp`: the enums in `namespace mavlink::<name>` and the message structs in
+  `mavlink::<name>::msg`, with using-declarations for everything the included dialects
+  define, so user code names a message through the dialect it builds against and does not
+  break when a message moves between dialects.
 - `<name>_features.hpp`: a macro `MAVLINK_HAS_<MESSAGE>` and `MAVLINK_HAS_<MESSAGE>_<field>`
   for each message and field.
 - `shared_enums.hpp`, only if an enum is extended by several dialects (see below).
@@ -115,6 +116,11 @@ serializer per message. Here the generator writes only what the XML says, as str
 annotations, and the encoder is one loop over a struct's fields that the compiler expands
 per message. The generated headers are data that can be read and reviewed; the logic exists
 once and is tested once.
+
+**Messages in a namespace of their own.** `mavlink::common::msg::HEARTBEAT`, as the C++11
+generator has it, so code written for that names its messages the same way, and a message
+and an enum may have one name. The library still takes the dialect:
+`mav::dialect_messages<^^mavlink::common>` looks into its `msg`.
 
 **Structs in XML order, layout in annotations.** On the wire, fields are sorted by size and
 extensions follow in XML order, so a struct cannot mirror the wire without packing and
@@ -267,6 +273,7 @@ definitions as the further ones.
 | `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions, also as MAVLink 1; its JSON against the values sent and its YAML against the JSON; signing: the same bytes from both signers, and the same verdict from both receivers on frames signed by either side: new ones, ones with an old timestamp, accepted ones sent again byte for byte, first frames up to and over a minute late, damaged, wrongly keyed and unsigned ones |
 | `fuzz.cpp` | streams of both forms of frame built from arbitrary bytes: the frames found do not depend on how the stream is cut, every byte is accounted for, every message decodes, encodes back and writes as clean text |
 | `all_dialects_test.cpp` | all dialects of `all.xml` compile together |
+| `same_name_test.cpp`, `same_name.xml` | a message and an enum with one name |
 | `router_test.cpp` | the router's table against a model; prints a throughput figure |
 | `crc_test.cpp`, `sha256_test.cpp` | the code that runs against the code the compiler evaluates and against known values |
 | `example.cpp` | the example builds and runs |

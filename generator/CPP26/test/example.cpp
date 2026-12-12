@@ -12,6 +12,7 @@
 #include "mav/router.hpp"
 
 using namespace mavlink::common;
+using namespace mavlink::common::msg;
 
 // One table for the whole dialect, built at compile time.
 constexpr mav::Table table{mavlink::common::entries()};

@@ -303,16 +303,16 @@ int sign_lines() {
     std::size_t size = 0;
     switch (r.below(4)) {  // short and long, with a target and without
       case 0:
-        size = mav::encode(random_message<mavlink::common::HEARTBEAT>(r), from, seq, frame, signing);
+        size = mav::encode(random_message<mavlink::common::msg::HEARTBEAT>(r), from, seq, frame, signing);
         break;
       case 1:
-        size = mav::encode(random_message<mavlink::common::TIMESYNC>(r), from, seq, frame, signing);
+        size = mav::encode(random_message<mavlink::common::msg::TIMESYNC>(r), from, seq, frame, signing);
         break;
       case 2:
-        size = mav::encode(random_message<mavlink::common::STATUSTEXT>(r), from, seq, frame, signing);
+        size = mav::encode(random_message<mavlink::common::msg::STATUSTEXT>(r), from, seq, frame, signing);
         break;
       default:
-        size = mav::encode(random_message<mavlink::common::PARAM_SET>(r), from, seq, frame, signing);
+        size = mav::encode(random_message<mavlink::common::msg::PARAM_SET>(r), from, seq, frame, signing);
         break;
     }
     std::printf("%s\n", hex(std::span(frame).first(size)).c_str());

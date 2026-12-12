@@ -58,10 +58,12 @@ consteval void sort_by_id(std::vector<Entry>& entries) {
   }
 }
 
-// Every message struct declared directly in a namespace, in declaration order.
+// Every message struct of a dialect namespace, in declaration order: those declared in its
+// namespace `msg`, where the generator puts them, or in the namespace itself if it has none.
 consteval std::vector<std::meta::info> messages_in(std::meta::info name_space) {
   std::vector<std::meta::info> messages;
-  for (std::meta::info member : std::meta::members_of(name_space, std::meta::access_context::unchecked())) {
+  for (std::meta::info member :
+       std::meta::members_of(message_namespace(name_space), std::meta::access_context::unchecked())) {
     if (std::meta::is_type(member) && !std::meta::is_type_alias(member) && has_annotation<message>(member)) {
       messages.push_back(member);
     }

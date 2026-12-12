@@ -16,8 +16,8 @@ static_assert(mav::has_enumerator<mavlink::common::MAV_CMD, "NAV_WAYPOINT">);   
 static_assert(mav::has_enumerator<mavlink::common::MAV_CMD, "DO_SET_RESUME_REPEAT_DIST">);  // from ardupilotmega
 
 // Messages of dialects that do not include each other are all in the table.
-static_assert(table.find(mav::id_of<mavlink::minimal::HEARTBEAT>)->max_len == 9);
-static_assert(table.find(mav::id_of<mavlink::common::TIMESYNC>)->has_target_system);
+static_assert(table.find(mav::id_of<mavlink::minimal::msg::HEARTBEAT>)->max_len == 9);
+static_assert(table.find(mav::id_of<mavlink::common::msg::TIMESYNC>)->has_target_system);
 static_assert(mav::has_message<^^mavlink::all, "TIMESYNC"> && !mav::has_message<^^mavlink::minimal, "TIMESYNC">);
 
 int main() {}

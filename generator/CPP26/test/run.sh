@@ -64,6 +64,12 @@ $cxx -std=c++26 -freflection -Wall -Wextra -O2 -Wno-address-of-packed-member -I"
 mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26_all" "$xml/all.xml"
 $cxx -std=c++26 -freflection -Wall -Wextra -I"$build/cpp26_all" -c "$here/test/all_dialects_test.cpp" -o "$build/all_dialects_test.o"
 echo "all dialects: ok"
+
+# A message and an enum with one name: the messages have a namespace of their own.
+mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26_same_name" "$here/test/same_name.xml"
+$cxx -std=c++26 -freflection -Wall -Wextra -I"$build/cpp26_same_name" -fsyntax-only "$here/test/same_name_test.cpp"
+echo "a message named like an enum: ok"
+
 n=0
 for other in "$@"; do
   n=$((n + 1))

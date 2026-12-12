@@ -61,7 +61,8 @@ consteval std::meta::info enumerator_named(std::meta::info type, std::string_vie
 template <class Dialects>
 consteval bool has_type_named(const Dialects& dialects, std::string_view name, bool want_message) {
   for (std::meta::info dialect : dialects) {
-    for (std::meta::info member : std::meta::members_of(dialect, std::meta::access_context::unchecked())) {
+    const std::meta::info name_space = want_message ? message_namespace(dialect) : dialect;
+    for (std::meta::info member : std::meta::members_of(name_space, std::meta::access_context::unchecked())) {
       if (std::meta::is_type(member) && std::meta::has_identifier(member) && std::meta::identifier_of(member) == name) {
         return want_message ? has_annotation<message>(member) : std::meta::is_enum_type(member);
       }

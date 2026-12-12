@@ -23,6 +23,7 @@
 namespace {
 
 using namespace mavlink::common;
+using namespace mavlink::common::msg;
 
 // The annotations agree with what reflection derives from the structs.
 template <class M>

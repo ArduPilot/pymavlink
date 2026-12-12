@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <meta>
+#include <string_view>
 #include <type_traits>
 
 #include "annotations.hpp"
@@ -21,6 +22,18 @@ consteval bool has_annotation(std::meta::info item) {
 template <class A>
 consteval A annotation(std::meta::info item) {
   return std::meta::extract<A>(std::meta::annotations_of_with_type(item, ^^A)[0]);
+}
+
+// Where the messages of a dialect namespace are: in its namespace `msg`, as the generator
+// writes them (mavlink::common::msg::HEARTBEAT), or in the namespace itself if it has none.
+consteval std::meta::info message_namespace(std::meta::info name_space) {
+  for (std::meta::info member : std::meta::members_of(name_space, std::meta::access_context::unchecked())) {
+    if (std::meta::is_namespace(member) && !std::meta::is_namespace_alias(member) &&
+        std::meta::has_identifier(member) && std::meta::identifier_of(member) == std::string_view{"msg"}) {
+      return member;
+    }
+  }
+  return name_space;
 }
 
 // The fields of a message struct, in declaration (XML) order.

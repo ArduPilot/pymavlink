@@ -22,7 +22,7 @@ namespace {
 
 // The C library declares the enums in the global namespace, so ours are named in full.
 namespace mc = mavlink::common;
-using mc::ATTITUDE_QUATERNION, mc::HEARTBEAT, mc::PARAM_SET, mc::STATUSTEXT, mc::TIMESYNC;
+using mc::msg::ATTITUDE_QUATERNION, mc::msg::HEARTBEAT, mc::msg::PARAM_SET, mc::msg::STATUSTEXT, mc::msg::TIMESYNC;
 
 int failures = 0;
 long checks = 0;

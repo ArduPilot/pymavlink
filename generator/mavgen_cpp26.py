@@ -176,8 +176,11 @@ def field_enum(f, enum_types, visible_enums):
     return None
 
 
-def field_type(f, enum_types, visible_enums):
-    '''the C++ type of a field in the generated struct'''
+def field_type(f, enum_types, visible_enums, messages=frozenset(), dialect=None):
+    '''the C++ type of a field in the generated struct.
+
+    `messages` are the names of the messages that namespace msg of `dialect` has: an enum
+    with the name of one of them is hidden there and has to be named in full.'''
     if f.is_target_system:
         return 'mav::SystemId'
     if f.is_target_component:
@@ -186,7 +189,10 @@ def field_type(f, enum_types, visible_enums):
         if f.type == 'char':
             return 'mav::chars<%u>' % f.array_length
         return 'std::array<%s, %u>' % (CXX_TYPE[f.type], f.array_length)
-    return field_enum(f, enum_types, visible_enums) or CXX_TYPE[f.type]
+    enum = field_enum(f, enum_types, visible_enums)
+    if enum in messages:
+        return 'mavlink::%s::%s' % (dialect, enum)
+    return enum or CXX_TYPE[f.type]
 
 
 # Fields that hold a key, a password or a PIN, by name in any message: SETUP_SIGNING.secret_key,
@@ -285,6 +291,19 @@ ${{entries:${gap}${doc}  ${name} = ${value},
 
 '''
 
+# The messages are in a namespace of their own, as in the C++11 generator: mavlink::common::msg::HEARTBEAT.
+# So a message and an enum may have the same name.
+DIALECT_MESSAGES_START = '''
+// The messages.
+namespace msg {
+
+'''
+
+DIALECT_MESSAGES_END = '''
+}  // namespace msg
+
+'''
+
 DIALECT_MESSAGE = '''
 ${doc}struct ${annotation} ${name} {
 ${{fields:${gap}${doc}  ${annotations} ${type} ${name}${default};
@@ -345,7 +364,7 @@ def enum_vars(e, enum_types):
     }
 
 
-def message_vars(m, enum_types, visible_enums):
+def message_vars(m, enum_types, visible_enums, messages, dialect):
     '''template variables of a message'''
     return {
         'doc': doc([m.description] + status_notes(m)),
@@ -356,7 +375,7 @@ def message_vars(m, enum_types, visible_enums):
             'gap': '\n' if index else '',
             'doc': doc([f.description, field_notes(f, enum_types, visible_enums)], indent='  '),
             'annotations': field_annotations(m, f, index),
-            'type': field_type(f, enum_types, visible_enums),
+            'type': field_type(f, enum_types, visible_enums, messages, dialect),
             'name': f.name,
             'default': ' = %u' % f.const_value if f.omit_arg else '',
         } for index, f in enumerate(m.fields)],
@@ -382,17 +401,23 @@ def generate_dialect(directory, xml, by_name, enum_types, places):
         visible_enums = set(places.names(xml.basename))
         for title, origin, names in (
                 [('Defined once for all dialects that add to them.', 'shared', places.declares[xml.basename])] +
-                [('From %s.' % name, name, places.names(name) + [m.name for m in by_name[name].message])
-                 for name in includes]):
+                [('From %s.' % name, name, places.names(name)) for name in includes]):
             names = [n for n in names if origin == 'shared' or n not in visible_enums]
-            visible_enums.update(n for n in names if n in enum_types)
+            visible_enums.update(names)
             if names:
-                t.write(f, DIALECT_USING, {'title': title, 'dialect': origin,
-                                           'names': [{'dialect': origin, 'name': n} for n in names]})
+                t.write(f, DIALECT_USING, {'title': title, 'names': [{'dialect': origin, 'name': n} for n in names]})
         for e in places.own[xml.basename]:
             t.write(f, DIALECT_ENUM, enum_vars(e, enum_types))
+
+        t.write(f, DIALECT_MESSAGES_START, dialect)
+        messages = {m.name for name in [xml.basename] + includes for m in by_name[name].message}
+        for name in includes:
+            if by_name[name].message:
+                t.write(f, DIALECT_USING, {'title': 'From %s.' % name, 'names': [
+                    {'dialect': name + '::msg', 'name': m.name} for m in by_name[name].message]})
         for m in xml.message:
-            t.write(f, DIALECT_MESSAGE, message_vars(m, enum_types, visible_enums))
+            t.write(f, DIALECT_MESSAGE, message_vars(m, enum_types, visible_enums, messages, xml.basename))
+        t.write(f, DIALECT_MESSAGES_END, dialect)
         t.write(f, DIALECT_END, dialect)
 
 

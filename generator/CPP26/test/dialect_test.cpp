@@ -26,7 +26,7 @@
 static_assert(mav::has_message<^^mavlink::common, "HEARTBEAT">);  // defined in minimal
 static_assert(mav::has_message<^^mavlink::common, "TIMESYNC"> && !mav::has_message<^^mavlink::minimal, "TIMESYNC">);
 static_assert(mav::has_enum<^^mavlink::common, "MAV_TYPE"> && !mav::has_message<^^mavlink::common, "NO_SUCH">);
-static_assert(mav::has_field<mavlink::common::HEARTBEAT, "custom_mode">);
+static_assert(mav::has_field<mavlink::common::msg::HEARTBEAT, "custom_mode">);
 #if !defined(MAVLINK_HAS_HEARTBEAT) || !defined(MAVLINK_HAS_HEARTBEAT_custom_mode) || !defined(MAVLINK_HAS_TIMESYNC_tc1)
 #error "feature macros are missing"
 #endif
@@ -54,7 +54,7 @@ static_assert(annotations_ok<^^mavlink::common>());
 #endif
 
 // A message reached through the dialect that includes its own is the same type.
-static_assert(std::is_same_v<mavlink::common::HEARTBEAT, mavlink::minimal::HEARTBEAT>);
+static_assert(std::is_same_v<mavlink::common::msg::HEARTBEAT, mavlink::minimal::msg::HEARTBEAT>);
 static_assert(std::is_same_v<mavlink::common::MAV_TYPE, mavlink::minimal::MAV_TYPE>);
 
 int failures = 0;

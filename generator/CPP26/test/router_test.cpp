@@ -21,6 +21,7 @@
 namespace {
 
 using namespace mavlink::common;
+using namespace mavlink::common::msg;
 
 struct Random {
   std::uint64_t state = 0xd1b54a32d192ed03;
