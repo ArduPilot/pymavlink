@@ -458,6 +458,22 @@ constexpr bool receiver_checks_signatures() {
   return ok && last == not_checked;
 }
 static_assert(receiver_checks_signatures());
+// A link's clock that has run past the largest time a frame can carry sends timestamps that
+// start again from zero, as those of the C library do. What it then accepts must not start
+// again with them: to the senders it knows of, time has stopped at the largest.
+constexpr bool signing_clock_stops_at_its_limit() {
+  using enum mav::SignatureStatus;
+  constexpr std::uint64_t limit = (std::uint64_t{1} << 48) - 1;
+  mav::SigningLink receiver{test_key(), 0, limit + 1000};
+  mav::SigningStreams<2> streams;
+  mav::SigningLink early{test_key(), 4, 5};
+  mav::SigningLink last{test_key(), 5, limit};
+  return streams.verify(encode_signed(heartbeat, early).frame(), receiver) == too_old &&
+         streams.verify(encode_signed(heartbeat, last).frame(), receiver) == good &&
+         streams.verify(encode_signed(heartbeat, early).frame(), receiver) == too_old;
+}
+static_assert(signing_clock_stops_at_its_limit());
+
 
 // A frame written into the payload of another message. If the table does not know the outer
 // message, the parser cannot check it, and must still not find the inner frame while it is

@@ -33,6 +33,7 @@
 /// not compile; the rest works as before.
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -101,6 +102,9 @@ struct SigningState {
   // whichever link they are tried next.
   constexpr std::uint64_t newest() const { return (std::uint64_t{newest_high} << 32) | newest_low; }
   constexpr void set_newest(std::uint64_t time) {
+    // A link's clock that has run past what a frame can carry must not look like an early
+    // time here: every new sender would then seem to be ahead of it.
+    time = std::min(time, (std::uint64_t{1} << 48) - 1);
     newest_low = static_cast<std::uint32_t>(time);
     newest_high = static_cast<std::uint16_t>(time >> 32);
   }
