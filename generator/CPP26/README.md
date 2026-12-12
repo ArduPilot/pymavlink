@@ -213,7 +213,7 @@ that goes through a dialect by reflection meets it.
 
 **Signing can be left out.** A program that encodes carries the code that signs and SHA-256
 with it, also if it never signs: about 1.1 KB on a Cortex-M. `-DMAV_NO_SIGNING`, given to
-every file of the program alike, leaves them out. `SigningLink` is then a type without a
+every file of the program alike, leaves them out; files that differ in it do not link. `SigningLink` is then a type without a
 definition, so code that signs or checks a signature does not compile, and nothing is sent
 unsigned by mistake.
 
@@ -300,7 +300,7 @@ definitions as the further ones.
 | `same_name_test.cpp`, `same_name.xml` | a message and an enum with one name |
 | `marks_test.cpp`, `marks.xml` | deprecated, superseded and work in progress: the marks are read; no warning by default, and with `MAV_WARN_...` one for each marked thing the program names; a replacement named at more length than is kept; entries named like their enum |
 | `router_test.cpp` | the router's table against a model; prints a throughput figure |
-| `no_signing_test.cpp` | built with `MAV_NO_SIGNING`: encoding and parsing work, the hash is not in the program, code that signs does not compile |
+| `no_signing_test.cpp` | built with `MAV_NO_SIGNING`: encoding and parsing work, the hash is not in the program, code that signs does not compile, a file built without it does not link with one built with it |
 | `crc_test.cpp`, `sha256_test.cpp` | the code that runs against the code the compiler evaluates and against known values |
 | `example.cpp` | the example builds and runs |
 

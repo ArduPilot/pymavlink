@@ -42,6 +42,33 @@
 #include "frame.hpp"
 #include "sha256.hpp"
 
+// MAV_NO_SIGNING belongs in every file of a program or in none. The functions that differ
+// with it are the same functions to the linker, which would keep one of each without a word,
+// and part of the program would then sign with code that does not. So every file that
+// includes this header defines one symbol that is no address but a number. Linkers take the
+// same number from any number of files and refuse two different ones ("multiple definition
+// of mav_signing_code_is"). Where link-time optimisation puts the files together before the
+// linker sees them, the assembler finds the symbol defined and compares.
+#ifdef __ELF__
+#ifdef MAV_NO_SIGNING
+#define MAV_SIGNING_CODE_IS "0"
+#else
+#define MAV_SIGNING_CODE_IS "1"
+#endif
+__asm__(
+    ".ifdef mav_signing_code_is\n"
+    ".if mav_signing_code_is != " MAV_SIGNING_CODE_IS
+    "\n"
+    ".error \"MAV_NO_SIGNING is defined in some files of the program and not in others\"\n"
+    ".endif\n"
+    ".else\n"
+    ".globl mav_signing_code_is\n"
+    ".set mav_signing_code_is, " MAV_SIGNING_CODE_IS
+    "\n"
+    ".endif");
+#undef MAV_SIGNING_CODE_IS
+#endif
+
 namespace mav {
 
 /// The secret both ends share.

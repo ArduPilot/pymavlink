@@ -157,7 +157,20 @@ if $cxx $flags -DMAV_NO_SIGNING -DTRY_SIGNING -fsyntax-only "$here/test/no_signi
   echo "FAILED: code that signs compiles with MAV_NO_SIGNING"
   exit 1
 fi
-echo "MAV_NO_SIGNING: no hash in the program, and code that signs does not compile"
+# Files of one program that differ in it must not link: the linker would keep the functions
+# of one of them for both.
+for with in "" -DMAV_NO_SIGNING; do
+  echo '#include "mav/signing.hpp"' | $cxx $flags -x c++ $with -c - -o "$build/signing_code$with.o"
+done
+$cxx $flags -O2 -DMAV_NO_SIGNING -c "$here/test/no_signing_test.cpp" -o "$build/no_signing_test.o"
+$cxx "$build/no_signing_test.o" "$build/signing_code-DMAV_NO_SIGNING.o" -o "$build/no_signing_two_files"
+"$build/no_signing_two_files"
+if $cxx "$build/no_signing_test.o" "$build/signing_code.o" -o "$build/signing_mixed" 2>"$build/signing_mixed.txt" ||
+    ! grep -q mav_signing_code_is "$build/signing_mixed.txt"; then
+  echo "FAILED: files with and without MAV_NO_SIGNING link, or fail to for another reason"
+  exit 1
+fi
+echo "MAV_NO_SIGNING: no hash in the program, code that signs does not compile, mixed files do not link"
 
 # The example: it must build and run.
 $cxx $flags $checked -O2 "$here/test/example.cpp" -o "$build/example"
