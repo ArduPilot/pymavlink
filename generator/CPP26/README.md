@@ -260,8 +260,10 @@ detection, and `-DMAV_SHA256_PORTABLE` keeps them out.
 runs everything. It needs GCC 16.2 or later (`CXX` names the compiler), Python and the XML
 files of upstream MAVLink (`mavlink/mavlink`): the tests use the 32-bit target of
 `TIMESYNC`, which ArduPilot's copy does not have yet. Of further directories of
-definitions every dialect is generated and compiled. clang-format, PyYAML and the
-sanitizer libraries are used if present. The `cpp26-tests` job of
+definitions every dialect is generated and compiled. The tests that run are built with the
+index checks of the standard library (`_GLIBCXX_ASSERTIONS`) and, if the libraries are
+present, with the address and undefined-behaviour sanitizers; only the router test, which
+measures throughput, is not. clang-format and PyYAML are used if present. The `cpp26-tests` job of
 `.github/workflows/test.yml` runs it on Ubuntu 26.10 with `g++-16`, with ArduPilot's
 definitions as the further ones.
 

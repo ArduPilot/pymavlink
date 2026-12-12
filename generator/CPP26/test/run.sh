@@ -21,6 +21,16 @@ mavgen() {
 }
 flags="-std=c++26 -freflection -Wall -Wextra -Wno-missing-field-initializers -I$build/cpp26"
 
+# The tests that run are built with checks: the standard library checks indices, and the
+# address and undefined-behaviour sanitizers are added where their libraries are installed.
+checked="-D_GLIBCXX_ASSERTIONS"
+sanitize="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+if echo 'int main() {}' | $cxx -x c++ $sanitize - -o "$build/sanitizer_probe" 2>/dev/null; then
+  checked="$checked $sanitize"
+else
+  echo "the sanitizer libraries are not installed: the tests run without them"
+fi
+
 # The library under test is the generated one: the common dialect, and the same XML as C.
 mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26" "$xml/common.xml"
 mavgen --lang C --wire-protocol 2.0 -o "$build/c" "$xml/common.xml"
@@ -34,7 +44,7 @@ echo "static tests: ok"
 
 # Comparison with the C library.
 for t in interop_c parser_c; do
-    $cxx $flags -O2 -Wno-address-of-packed-member -isystem "$build/c" "$here/test/$t.cpp" -o "$build/$t"
+    $cxx $flags $checked -O2 -Wno-address-of-packed-member -isystem "$build/c" "$here/test/$t.cpp" -o "$build/$t"
     "$build/$t"
 done
 
@@ -43,25 +53,26 @@ done
 # either can be asked for.
 for options in "-O2 -DEXPECT_TABLES=1" "-Os -DEXPECT_TABLES=0" "-Os -DMAV_CRC_TABLES -DEXPECT_TABLES=1" \
                "-O2 -DMAV_CRC_NO_TABLES -DEXPECT_TABLES=0"; do
-  $cxx $flags $options -fconstexpr-ops-limit=1000000000 "$here/test/crc_test.cpp" -o "$build/crc_test"
+  $cxx $flags $checked $options -fconstexpr-ops-limit=1000000000 "$here/test/crc_test.cpp" -o "$build/crc_test"
   "$build/crc_test"
 done
 
 # SHA-256: the code that runs against the code the compiler evaluates. Built once as plain
 # code and, if this CPU has the SHA instructions, once more using them.
-$cxx $flags -O2 -fconstexpr-ops-limit=1000000000 "$here/test/sha256_test.cpp" -o "$build/sha256_test"
+$cxx $flags $checked -O2 -fconstexpr-ops-limit=1000000000 "$here/test/sha256_test.cpp" -o "$build/sha256_test"
 "$build/sha256_test"
 if grep -q -m1 sha_ni /proc/cpuinfo 2>/dev/null; then
-  $cxx $flags -O2 -msha -msse4.1 -fconstexpr-ops-limit=1000000000 "$here/test/sha256_test.cpp" -o "$build/sha256_test_ni"
+  $cxx $flags $checked -O2 -msha -msse4.1 -fconstexpr-ops-limit=1000000000 "$here/test/sha256_test.cpp" -o "$build/sha256_test_ni"
   "$build/sha256_test_ni"
 fi
 
-# The router: its table against a model, and a throughput figure.
+# The router: its table against a model, and a throughput figure, which is why this one is
+# built without the checks.
 $cxx $flags -O2 "$here/test/router_test.cpp" -o "$build/router_test"
 "$build/router_test"
 
 # The whole common dialect against the C library.
-$cxx -std=c++26 -freflection -Wall -Wextra -O2 -Wno-address-of-packed-member -I"$build/cpp26" -isystem "$build/c" \
+$cxx -std=c++26 -freflection -Wall -Wextra $checked -O2 -Wno-address-of-packed-member -I"$build/cpp26" -isystem "$build/c" \
     "$here/test/dialect_test.cpp" -o "$build/dialect_test"
 "$build/dialect_test"
 
@@ -92,21 +103,16 @@ if command -v clang-format >/dev/null; then
 fi
 
 # The example: it must build and run.
-$cxx -std=c++26 -freflection -Wall -Wextra -Wno-missing-field-initializers -O2 -I"$build/cpp26" "$here/test/example.cpp" -o "$build/example"
+$cxx $flags $checked -O2 "$here/test/example.cpp" -o "$build/example"
 "$build/example" >/dev/null
 echo "example: ok"
 
 # The whole common dialect against pymavlink, both directions, its text forms, and signing.
 mavgen --lang Python3 --wire-protocol 2.0 -o "$build/py/common_dialect.py" "$xml/common.xml"
-$cxx -std=c++26 -freflection -Wall -Wextra -O1 -I"$build/cpp26" "$here/test/interop_py.cpp" -o "$build/interop_py"
+$cxx -std=c++26 -freflection -Wall -Wextra $checked -O1 -I"$build/cpp26" "$here/test/interop_py.cpp" -o "$build/interop_py"
 python3 "$here/test/interop_py.py" "$build/interop_py" "$build/py/common_dialect.py" 50
 
-# Fuzzing harness with random inputs, built with the sanitizers if they are installed.
-# A fuzzer with coverage feedback goes further: see test/fuzz.cpp.
-sanitize="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
-if ! echo 'int main() {}' | $cxx -x c++ $sanitize - -o "$build/sanitizer_probe" 2>/dev/null; then
-  echo "fuzz: the sanitizer libraries are not installed, running without them"
-  sanitize=
-fi
-$cxx -std=c++26 -freflection -Wall -Wextra -O1 -g $sanitize -I"$build/cpp26" "$here/test/fuzz.cpp" -o "$build/fuzz"
+# Fuzzing harness with random inputs. A fuzzer with coverage feedback goes further: see
+# test/fuzz.cpp.
+$cxx -std=c++26 -freflection -Wall -Wextra -O1 -g $checked -I"$build/cpp26" "$here/test/fuzz.cpp" -o "$build/fuzz"
 "$build/fuzz" --random 200000
