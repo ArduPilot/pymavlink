@@ -4,14 +4,20 @@
 // them damaged and some cut short. For each stream:
 //  - our parser must find exactly what a plain scan of the whole stream finds (see
 //    reference_scan), however the stream is cut into chunks, and nothing with a bad CRC;
-//  - every undamaged frame must be found, unless a valid frame that starts earlier overlaps
-//    it. That happens: a cut frame is now and then completed by the bytes that follow it with
-//    a CRC that fits by chance;
+//  - every undamaged frame must be found, unless something that starts earlier overlaps it:
+//    a valid frame (a cut frame is now and then completed by the bytes that follow it with a
+//    CRC that fits by chance), or garbage that looks like a frame of an unknown message and
+//    ends right before a start byte, which the parser passes over whole;
 //  - every frame the C parser accepts must be among ours, with the same exception.
 // The C parser may miss frames that follow garbage (it skips the claimed length of a false
 // start); how many is printed for information.
+//
+// Some frames are tunnels: a frame of a message that is not in the table, with a whole frame
+// of a known message as its payload. A second kind of stream has no garbage and no damage;
+// there the parser is in step with the sender and must never find a frame inside a tunnel.
 #include <common/mavlink.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -22,6 +28,7 @@
 #include "common.hpp"
 #include "mav/entry.hpp"
 #include "mav/parser.hpp"
+#include "mav/raw.hpp"
 
 namespace {
 
@@ -72,6 +79,17 @@ Bytes random_frame(Random& r) {
   return bytes;
 }
 
+// A frame of a message that no table has, carrying `inner` as its payload.
+Bytes tunnel_frame(Random& r, const Bytes& inner) {
+  std::array<std::byte, mav::max_frame_size> out{};
+  const mav::MessageId unknown{0xf00000 + r.below(1000)};
+  const std::size_t size =
+      mav::encode_raw(unknown, static_cast<std::uint8_t>(r.next()), std::as_bytes(std::span(inner)),
+                      {r.id(), static_cast<std::uint8_t>(r.next())}, static_cast<std::uint8_t>(r.next()), out);
+  const auto* bytes = reinterpret_cast<const std::uint8_t*>(out.data());
+  return Bytes(bytes, bytes + size);
+}
+
 struct Span {
   std::size_t at;
   std::size_t size;
@@ -79,7 +97,8 @@ struct Span {
 
 struct Stream {
   Bytes bytes;
-  std::vector<Span> intact;  // where the undamaged frames are, in order
+  std::vector<Span> intact;      // where the undamaged frames are, in order
+  std::vector<Bytes> tunnelled;  // the frames that are the payload of a tunnel
 };
 
 Stream random_stream(Random& r) {
@@ -95,6 +114,13 @@ Stream random_stream(Random& r) {
       garbage(40);
     }
     Bytes frame = random_frame(r);
+    if (frame.size() <= 255 && r.below(8) == 0) {
+      // Not counted as undamaged: whether its payload is searched depends on what follows.
+      const Bytes tunnel = tunnel_frame(r, frame);
+      s.tunnelled.push_back(frame);
+      s.bytes.insert(s.bytes.end(), tunnel.begin(), tunnel.end());
+      continue;
+    }
     switch (r.below(10)) {
       case 0:
         frame[r.below(frame.size())] ^= static_cast<std::uint8_t>(1 + r.below(255));
@@ -113,6 +139,22 @@ Stream random_stream(Random& r) {
     s.bytes.insert(s.bytes.end(), frame.begin(), frame.end());
   }
   garbage(10);
+  return s;
+}
+
+// Frames and tunnels one after another, nothing else: what a sender puts on a clean link.
+// `intact` lists the frames that are not inside a tunnel.
+Stream clean_stream(Random& r) {
+  Stream s;
+  for (std::uint32_t n = 1 + r.below(30); n > 0; --n) {
+    Bytes frame = random_frame(r);
+    if (frame.size() <= 255 && r.below(3) == 0) {
+      frame = tunnel_frame(r, frame);
+    } else {
+      s.intact.push_back({s.bytes.size(), frame.size()});
+    }
+    s.bytes.insert(s.bytes.end(), frame.begin(), frame.end());
+  }
   return s;
 }
 
@@ -154,9 +196,10 @@ std::vector<Bytes> parse_c(const Bytes& stream) {
 }
 
 // What the parser is specified to find, written as simply as possible: go through the stream,
-// at each start byte take the frame if it is complete, known and has a good CRC, otherwise
-// move on by one byte.
-std::vector<Span> reference_scan(const Bytes& stream) {
+// at each start byte take the frame if it is complete, known and has a good CRC; pass over
+// it if it is complete, unknown and followed by a start byte or by the end of the stream;
+// otherwise move on by one byte. What was passed over goes into `passed`.
+std::vector<Span> reference_scan(const Bytes& stream, std::vector<Span>& passed) {
   std::vector<Span> found;
   const auto bytes = std::as_bytes(std::span(stream));
   std::size_t at = 0;
@@ -173,6 +216,12 @@ std::vector<Span> reference_scan(const Bytes& stream) {
       crc.add(frame.crc_input());
       if (entry != nullptr && (crc.add(entry->crc_extra), crc.value() == frame.crc())) {
         found.push_back({at, size});
+        at += size;
+        continue;
+      }
+      const std::size_t end = at + size;
+      if (entry == nullptr && (end == stream.size() || stream[end] == mav::magic_v2 || stream[end] == mav::magic_v1)) {
+        passed.push_back({at, size});
         at += size;
         continue;
       }
@@ -210,7 +259,7 @@ int main() {
     }
   };
 
-  long overlapped = 0;
+  long overlapped = 0, passed_over = 0;
   for (int round = 0; round < 20000; ++round) {
     const Stream s = random_stream(r);
     bool all_good = true;
@@ -220,7 +269,8 @@ int main() {
     const std::vector<Bytes> by_byte = parse_ours(s.bytes, r, 1, all_good);
     std::vector<Bytes> c = parse_c(s.bytes);
 
-    const std::vector<Span> reference = reference_scan(s.bytes);
+    std::vector<Span> passed;
+    const std::vector<Span> reference = reference_scan(s.bytes, passed);
     std::vector<Bytes> expected;
     for (Span f : reference) {
       expected.push_back(cut(s.bytes, f));
@@ -232,14 +282,25 @@ int main() {
     for (Span sent : s.intact) {
       bool found_it = false;
       bool excused = false;
+      bool under_unknown = false;
       for (Span f : reference) {
         found_it = found_it || (f.at == sent.at && f.size == sent.size);
         excused = excused || (f.at < sent.at && f.at + f.size > sent.at);
       }
-      expect(found_it || excused, "an undamaged frame was not found", round);
+      for (Span f : passed) {
+        under_unknown = under_unknown || (f.at < sent.at && f.at + f.size > sent.at);
+      }
+      expect(found_it || excused || under_unknown, "an undamaged frame was not found", round);
       if (!found_it) {
-        ++overlapped;
+        ++(excused ? overlapped : passed_over);
         std::erase(c, cut(s.bytes, sent));  // the C parser may have found this one
+      }
+    }
+    // The C parser, thrown out of step by garbage, may start again inside a tunnel that we
+    // passed over.
+    for (const Bytes& inner : s.tunnelled) {
+      if (std::find(whole.begin(), whole.end(), inner) == whole.end()) {
+        std::erase(c, inner);
       }
     }
     expect(is_subsequence(c, whole), "the C parser found a frame that we did not", round);
@@ -249,8 +310,30 @@ int main() {
     found_by_c += static_cast<long>(c.size());
   }
   std::printf(
-      "%ld undamaged frames sent, %ld of them overlapped by a chance frame; found: ours %ld, C parser %ld; "
-      "%d failures\n",
-      intact, overlapped, found, found_by_c, failures);
+      "noisy streams: %ld undamaged frames sent, %ld of them overlapped by a chance frame, %ld under garbage that "
+      "looked like an unknown frame; found: ours %ld, C parser %ld; %d failures\n",
+      intact, overlapped, passed_over, found, found_by_c, failures);
+
+  // Clean streams: exactly the frames outside the tunnels, however the stream is cut.
+  long outside = 0, tunnels = 0;
+  for (int round = 0; round < 20000; ++round) {
+    const Stream s = clean_stream(r);
+    std::vector<Bytes> expected;
+    for (Span f : s.intact) {
+      expected.push_back(cut(s.bytes, f));
+    }
+    bool all_good = true;
+    const std::vector<Bytes> whole = parse_ours(s.bytes, r, 1u << 20, all_good);
+    expect(all_good && whole == expected, "a clean stream gave other frames than those outside its tunnels", round);
+    for (const std::size_t max_chunk : {1u, 7u, 300u}) {
+      expect(parse_ours(s.bytes, r, max_chunk, all_good) == expected, "a clean stream depends on the chunking", round);
+    }
+    std::vector<Span> passed;
+    reference_scan(s.bytes, passed);
+    outside += static_cast<long>(expected.size());
+    tunnels += static_cast<long>(passed.size());
+  }
+  std::printf("clean streams: %ld frames found, none of those inside %ld tunnels; %d failures in all\n", outside,
+              tunnels, failures);
   return failures != 0;
 }

@@ -374,7 +374,7 @@ constexpr Seen parse_three(mav::ParserOptions options) {
 constexpr std::uint32_t heartbeat_frame = 10 + 9 + 2;
 constexpr std::uint32_t timesync_frame = 10 + 9 + 2;  // tc1 and one byte of ts1 survive trimming
 static_assert(encode(TIMESYNC{.tc1 = 3, .ts1 = 4}).size == timesync_frame);
-// By default only the two good frames; the others are skipped byte by byte.
+// By default only the two good frames: the damaged one is searched, the unknown one passed over.
 static_assert(parse_three({}) == Seen{2, 2, 0, 0, heartbeat_frame + timesync_frame});
 static_assert(parse_three({.deliver_unknown = true}) == Seen{3, 2, 0, 1, heartbeat_frame});
 static_assert(parse_three({.deliver_bad_crc = true}) == Seen{3, 2, 1, 0, timesync_frame});
@@ -418,6 +418,76 @@ constexpr bool receiver_checks_signatures() {
   return ok && last == not_checked;
 }
 static_assert(receiver_checks_signatures());
+
+// A frame written into the payload of another message. If the table does not know the outer
+// message, the parser cannot check it, and must still not find the inner frame while it is
+// in step with the sender: the bytes of a payload are not the sender's words.
+constexpr Encoded tunnel_of(const Encoded& inner, mav::SigningLink* signing = nullptr) {
+  Encoded e;
+  e.size = mav::encode_raw(mav::MessageId{0xabcdef}, 99, std::span<const std::byte>(inner.bytes).first(inner.size),
+                           {42, 1}, 7, e.bytes, signing);
+  return e;
+}
+struct Found {
+  std::uint64_t ids = 1;  // the message IDs delivered, packed into one number
+  std::uint32_t unknown = 0;
+  std::uint32_t skipped = 0;
+  constexpr bool operator==(const Found&) const = default;
+};
+// Feeds `stream` as [0, cut) and [cut, size), then says that the data ended.
+constexpr Found frames_in(const Stream& stream, std::size_t cut, mav::ParserOptions options = {}) {
+  const std::span<const std::byte> all(stream.bytes.data(), stream.size);
+  mav::Parser parser{table, options};
+  Found found;
+  const auto on_frame = [&](const mav::Received& r) {
+    found.ids = found.ids * 1000 + std::to_underlying(r.frame.message_id()) % 1000;
+  };
+  parser.feed(all.first(cut), on_frame);
+  parser.feed(all.subspan(cut), on_frame);
+  parser.flush(on_frame);
+  found.unknown = parser.stats().unknown_frames;
+  found.skipped = parser.stats().skipped_bytes;
+  return found;
+}
+constexpr bool every_cut_gives(const Stream& stream, const Found& expected, mav::ParserOptions options = {}) {
+  for (std::size_t cut = 0; cut <= stream.size; ++cut) {
+    if (frames_in(stream, cut, options) != expected) {
+      return false;
+    }
+  }
+  return true;
+}
+constexpr Stream stream_of(std::initializer_list<Encoded> frames, std::initializer_list<std::byte> tail = {}) {
+  Stream s;
+  for (const Encoded& e : frames) {
+    s.add_bytes(std::span<const std::byte>(e.bytes).first(e.size));
+  }
+  s.add_bytes(std::span<const std::byte>(tail.begin(), tail.size()));
+  return s;
+}
+constexpr Encoded smuggled = encode(param_set(), {255, 190});  // message 23
+constexpr Encoded tunnel = tunnel_of(smuggled);
+constexpr std::uint32_t tunnel_size = static_cast<std::uint32_t>(tunnel.size);
+// Between two frames, and as the last thing sent: passed over whole, wherever the stream is cut.
+static_assert(every_cut_gives(stream_of({encode(heartbeat), tunnel, encode(heartbeat)}), {1'000'000, 1, tunnel_size}));
+static_assert(every_cut_gives(stream_of({encode(heartbeat), tunnel}), {1'000, 1, tunnel_size}));
+static_assert(every_cut_gives(stream_of({tunnel, tunnel, encode(heartbeat)}), {1'000, 2, 2 * tunnel_size}));
+// Before a MAVLink 1 frame, of which only the start byte is known here.
+static_assert(every_cut_gives(stream_of({tunnel}, {std::byte{0xfe}}), {1, 1, tunnel_size + 1}));
+// Signed, the same.
+constexpr Encoded signed_tunnel() {
+  mav::SigningLink link{test_key(), 3, 1000};
+  return tunnel_of(smuggled, &link);
+}
+static_assert(every_cut_gives(stream_of({signed_tunnel(), encode(heartbeat)}),
+                              {1'000, 1, static_cast<std::uint32_t>(signed_tunnel().size)}));
+// A router that forwards unknown messages gets the outer frame, and nothing from inside it.
+static_assert(every_cut_gives(stream_of({tunnel, encode(heartbeat)}), {1'000'000 + 0xabcdef % 1000 * 1000, 1, 0},
+                              {.deliver_unknown = true}));
+// What looks like an unknown frame but is not followed by a frame is noise, and noise is
+// searched: this is how a real frame behind a false start is found.
+static_assert(every_cut_gives(stream_of({tunnel}, {std::byte{0}}),
+                              {1'023, 0, tunnel_size + 1 - static_cast<std::uint32_t>(smuggled.size)}));
 
 // A signed frame goes through the parser like any other.
 constexpr bool parser_takes_signed_frames() {

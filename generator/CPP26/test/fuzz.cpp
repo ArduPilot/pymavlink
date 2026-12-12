@@ -299,7 +299,8 @@ void run(std::span<const std::uint8_t> data) {
   const Result pieces = receive(stream, options, signing, cut | 1);
   check(whole.seen == pieces.seen, "the frames found depend on how the stream is cut");
   check(whole.stats.frames == pieces.stats.frames && whole.stats.skipped_bytes == pieces.stats.skipped_bytes &&
-            whole.stats.crc_errors == pieces.stats.crc_errors,
+            whole.stats.crc_errors == pieces.stats.crc_errors &&
+            whole.stats.unknown_frames == pieces.stats.unknown_frames,
         "the counters depend on how the stream is cut");
 
   mav::Router<64> router{all_links};

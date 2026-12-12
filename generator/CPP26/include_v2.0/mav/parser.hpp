@@ -54,9 +54,10 @@ struct Received {
   constexpr Address target() const { return target_of(frame, entry); }
 };
 
-/// What a Parser delivers besides good frames. By default nothing: a frame that is unknown
-/// or has a wrong CRC is treated as noise and searched for a real frame inside. A router
-/// that forwards messages it does not know sets deliver_unknown.
+/// What a Parser delivers besides good frames. By default nothing: a frame with a wrong CRC
+/// is treated as noise and searched for a real frame inside, and a frame of an unknown
+/// message is skipped (see Parser). A router that forwards messages it does not know sets
+/// deliver_unknown.
 struct ParserOptions {
   /// Deliver frames with an unknown message ID. Their CRC cannot be checked, so garbage that
   /// looks like a frame is delivered too.
@@ -73,6 +74,9 @@ struct ParserStats {
   /// Complete frames of a known message with a wrong CRC, delivered or not. On a clean link
   /// these are damaged frames; in noise, bytes that happened to look like a frame.
   std::uint32_t crc_errors = 0;
+  /// Frames of messages that are not in the table, delivered or skipped whole. If this grows
+  /// and `frames` does not, the other side speaks a dialect the table does not have.
+  std::uint32_t unknown_frames = 0;
 };
 
 /// Finds frames in a byte stream. One per link, about 330 bytes: the size of one frame, to
@@ -80,6 +84,17 @@ struct ParserStats {
 ///
 /// After noise, or a frame that fails its check, the search goes on from the very next byte,
 /// so a real frame that starts inside a false one is still found.
+///
+/// A frame of a message that is not in the table has no check to fail, and its payload may
+/// hold anything, also bytes that somebody else chose: a file, a tunnelled serial stream. If
+/// those bytes were searched, a frame written into them would be delivered as if its sender
+/// had sent it. So what follows decides. Such a frame followed by the start of the next
+/// frame, or by the end of the data when flush() is called, is taken for a real one and
+/// skipped whole. Followed by anything else it is taken for noise and searched.
+///
+/// That holds while the parser is in step with the sender. After real noise, or when it
+/// starts to listen in the middle of a frame, it may find a frame inside a payload, as any
+/// MAVLink parser may; only signing protects against that.
 class Parser {
  public:
   /// `table` holds the messages whose CRC can be checked; all others are unknown.
@@ -114,6 +129,9 @@ class Parser {
       } else if (c.verdict == Verdict::frame) {
         deliver(kept.first(c.size), c, on_frame);
         drop_kept(c.size);
+      } else if (c.verdict == Verdict::skip) {
+        skip(c);
+        drop_kept(c.size);
       } else {
         // Not a frame: give up its first byte only, a real frame may start right after it.
         stats_.skipped_bytes += 1;
@@ -131,13 +149,16 @@ class Parser {
       }
       const Candidate c = examine(chunk);
       if (c.verdict == Verdict::incomplete) {
-        // The whole rest is one unfinished candidate; it is shorter than a frame.
+        // The whole rest is one unfinished candidate; it is no longer than a frame.
         std::copy(chunk.begin(), chunk.end(), kept_bytes_.begin());
         kept_ = chunk.size();
         return;
       }
       if (c.verdict == Verdict::frame) {
         deliver(chunk.first(c.size), c, on_frame);
+        chunk = chunk.subspan(c.size);
+      } else if (c.verdict == Verdict::skip) {
+        skip(c);
         chunk = chunk.subspan(c.size);
       } else {
         stats_.skipped_bytes += 1;
@@ -146,17 +167,26 @@ class Parser {
     }
   }
 
-  /// Tells the parser that the unfinished frame it is waiting for will not be completed: the
-  /// datagram ended, or the line went quiet for too long. Frames that arrived whole behind a
-  /// false start are delivered now; without this they wait until enough further bytes come.
+  /// Tells the parser that the data ended here and the unfinished frame it is waiting for
+  /// will not be completed: call it at the end of every datagram. Frames that arrived whole
+  /// behind a false start are delivered now; without this they wait until enough further
+  /// bytes come.
+  ///
+  /// On a serial line there is no such end, only silence. A sender that pauses in the middle
+  /// of a frame is not noise: flush() after a time of silence would search the part of the
+  /// payload that has arrived. If who fills the payloads is not trusted, call reset() after a
+  /// long silence instead, which drops the unfinished frame.
   template <class OnFrame>
   constexpr void flush(OnFrame&& on_frame) {
     while (kept_ != 0) {
       const std::span<const std::byte> kept(kept_bytes_.data(), kept_);
       const Candidate c =
-          kept[0] == std::byte{magic_v2} ? examine(kept) : Candidate{Verdict::not_a_frame, 0, nullptr, {}};
+          kept[0] == std::byte{magic_v2} ? examine(kept, true) : Candidate{Verdict::not_a_frame, 0, nullptr, {}};
       if (c.verdict == Verdict::frame) {
         deliver(kept.first(c.size), c, on_frame);
+        drop_kept(c.size);
+      } else if (c.verdict == Verdict::skip) {
+        skip(c);
         drop_kept(c.size);
       } else {
         stats_.skipped_bytes += 1;
@@ -172,17 +202,23 @@ class Parser {
   constexpr const ParserStats& stats() const { return stats_; }
 
  private:
-  enum class Verdict : std::uint8_t { frame, not_a_frame, incomplete };
+  enum class Verdict : std::uint8_t {
+    frame,        // deliver it
+    skip,         // a frame of an unknown message: pass over it, do not search it
+    not_a_frame,  // noise: go on from the next byte
+    incomplete,   // more bytes are needed to tell
+  };
 
   struct Candidate {
     Verdict verdict;
-    std::size_t size;    // frame: its size; incomplete: how many bytes are needed to go on
+    std::size_t size;    // frame, skip: its size; incomplete: how many bytes are needed to go on
     const Entry* entry;  // frame only
     CrcStatus crc;       // frame only
   };
 
-  // Judges the bytes at the start of `data`, which begins with the start byte.
-  constexpr Candidate examine(std::span<const std::byte> data) {
+  // Judges the bytes at the start of `data`, which begins with the start byte. `at_end` says
+  // that no bytes follow `data`.
+  constexpr Candidate examine(std::span<const std::byte> data, bool at_end = false) {
     constexpr std::size_t flags_end = 3;  // magic, length, incompat flags
     if (data.size() < flags_end) {
       return {Verdict::incomplete, flags_end, nullptr, {}};
@@ -201,7 +237,17 @@ class Parser {
     const FrameView frame = *FrameView::from(data.first(size));
     const Entry* const entry = table_.find(frame.message_id());
     if (entry == nullptr) {
-      return {options_.deliver_unknown ? Verdict::frame : Verdict::not_a_frame, size, nullptr, CrcStatus::not_checked};
+      if (options_.deliver_unknown) {
+        return {Verdict::frame, size, nullptr, CrcStatus::not_checked};
+      }
+      // Nothing to check it with: the byte that follows tells a frame from noise (see Parser).
+      if (data.size() == size) {
+        return at_end ? Candidate{Verdict::skip, size, nullptr, {}}
+                      : Candidate{Verdict::incomplete, size + 1, nullptr, {}};
+      }
+      const std::uint8_t next = static_cast<std::uint8_t>(data[size]);
+      const bool frame_follows = next == magic_v2 || next == magic_v1;
+      return {frame_follows ? Verdict::skip : Verdict::not_a_frame, size, nullptr, {}};
     }
     Crc crc;
     crc.add(frame.crc_input());
@@ -216,7 +262,13 @@ class Parser {
   template <class OnFrame>
   constexpr void deliver(std::span<const std::byte> bytes, const Candidate& c, OnFrame& on_frame) {
     ++stats_.frames;
+    stats_.unknown_frames += c.entry == nullptr;
     on_frame(Received{*FrameView::from(bytes), c.entry, c.crc, SignatureStatus::not_checked});
+  }
+
+  constexpr void skip(const Candidate& c) {
+    ++stats_.unknown_frames;
+    stats_.skipped_bytes += c.size;
   }
 
   constexpr void drop_kept(std::size_t count) {
@@ -228,7 +280,8 @@ class Parser {
   ParserOptions options_;
   ParserStats stats_;
   std::size_t kept_ = 0;
-  std::array<std::byte, max_frame_size> kept_bytes_{};  // the start of an unfinished frame
+  // The start of an unfinished frame, or an unknown one and the byte that follows it.
+  std::array<std::byte, max_frame_size + 1> kept_bytes_{};
 };
 
 /// The receiving side of one link: a Parser and, if the link has a key, the signature check.

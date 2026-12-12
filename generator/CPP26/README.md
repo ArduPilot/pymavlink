@@ -156,9 +156,19 @@ router works on this layer alone and never instantiates a message type. The type
 or unknown message, CRC good or bad or not checkable, and with `Receiver` the result of the
 signature check. Whether to drop a frame with a bad signature, or to forward a message the
 table does not know, is for the application: a router and a flight controller answer
-differently. By default only frames with a good CRC are delivered, and after anything else
-the search goes on from the next byte, so a real frame inside a false one is not lost.
-A frame that lies whole in the caller's buffer is not copied.
+differently. By default only frames with a good CRC are delivered, and after noise or a
+frame that fails its check the search goes on from the next byte, so a real frame inside a
+false one is not lost. A frame that lies whole in the caller's buffer is not copied.
+
+**A frame of an unknown message is not searched.** Its CRC cannot be checked, and its
+payload may be a file or a tunnelled byte stream that somebody else wrote. If it were
+searched like noise, a frame written into that payload would be delivered under the name
+of whoever carried it. So such a frame is passed over whole when the start of the next
+frame follows it, or the end of the data at `flush()`; only when something else follows is
+it taken for noise and searched. In the test with heavy noise this costs 0.7 % of the
+frames; passing over every such frame blindly, as the C parser does, would cost 12 %.
+A parser that is out of step, after noise or a late start, can still find a frame inside
+a payload, like any MAVLink parser: against that only signing helps.
 
 **The router reads addresses only.** `Router::route()` returns a bit mask of links for a
 frame; it does not decode, copy or send. It learns where systems are from the frames it is
@@ -226,7 +236,7 @@ The `cpp26-tests` job of `.github/workflows/test.yml` runs it on Ubuntu 26.10 wi
 | --- | --- |
 | `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, sequence numbers, text, annotations against reflection |
 | `interop_c.cpp` | random messages against the generated C library: same bytes, each side parses the other; signed frames; parameter union |
-| `parser_c.cpp` | random noisy streams: every undamaged frame is found, compared with a reference scan and the C parser |
+| `parser_c.cpp` | random noisy streams: every undamaged frame is found unless garbage that passes for a frame covers it, compared with a reference scan and the C parser; clean streams: no frame is found inside the payload of an unknown message |
 | `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each |
 | `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions; its JSON against the values sent and its YAML against the JSON; signing: the same bytes from both signers, and the same verdict from both receivers on frames signed by either side: new ones, ones with an old timestamp, accepted ones sent again byte for byte, first frames up to and over a minute late, damaged, wrongly keyed and unsigned ones |
 | `fuzz.cpp` | streams built from arbitrary bytes: the frames found do not depend on how the stream is cut, every byte is accounted for, every message decodes, encodes back and writes as clean text |

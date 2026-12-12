@@ -16,6 +16,9 @@ namespace mav {
 
 /// The start byte of a MAVLink 2 frame.
 inline constexpr std::uint8_t magic_v2 = 0xfd;
+/// The start byte of a MAVLink 1 frame. The library does not read such frames; it only knows
+/// that one may follow a MAVLink 2 frame on a link that carries both.
+inline constexpr std::uint8_t magic_v1 = 0xfe;
 
 /// @name Incompatibility flags
 /// A receiver must drop a frame that has a flag it does not know.
