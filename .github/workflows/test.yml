@@ -134,7 +134,7 @@ jobs:
   cpp26-tests:
     name: C++26 library (GCC 16)
     runs-on: ubuntu-latest
-    # GCC 16 is needed for reflection; this release has it as g++-16.
+    # GCC 16.2 or later is needed for reflection; this release has it as g++-16.
     container: ubuntu:26.10
     steps:
       - uses: actions/checkout@v6
@@ -147,10 +147,14 @@ jobs:
           git -C mavlink remote add origin https://github.com/mavlink/mavlink.git
           git -C mavlink fetch --depth 1 origin 8cd1fd9bf2d1d4cbe2e8a1db6e4f8062faef7212
           git -C mavlink checkout --detach FETCH_HEAD
+          # Of the ArduPilot definitions every dialect is generated and compiled.
+          git clone --depth 1 https://github.com/ArduPilot/mavlink.git ardupilot-mavlink
       - name: Build and run the tests
         env:
           CXX: g++-16
-        run: generator/CPP26/test/run.sh "$PWD/mavlink/message_definitions/v1.0"
+        run: >
+          generator/CPP26/test/run.sh "$PWD/mavlink/message_definitions/v1.0" "$PWD/cpp26-build"
+          "$PWD/ardupilot-mavlink/message_definitions/v1.0"
 
   ada-tests:
     name: Ada bindings
