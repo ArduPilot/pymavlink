@@ -103,7 +103,7 @@ struct [[=mav::message{.id = 111, .crc_extra = 34, .min_len = 16, .max_len = 18}
 | `mav/frame.hpp` | `FrameView`: a frame as its bytes, header fields read on demand |
 | `mav/entry.hpp` | `Entry`, `Table`: what is known about a message without its type |
 | `mav/types.hpp` | `SystemId`, `ComponentId`, `MessageId`, `Address`, `chars<N>` |
-| `mav/annotations.hpp`, `mav/reflect.hpp` | the annotations and how they are read |
+| `mav/annotations.hpp`, `mav/reflect.hpp` | the annotations and how they are read; `marks_of`: deprecated, superseded, work in progress |
 | `mav/crc.hpp`, `mav/sha256.hpp` | the checksum and the hash |
 | `mav/check.hpp` | tests only: recomputes layout and `CRC_EXTRA` from a struct |
 
@@ -197,6 +197,16 @@ And links that share a key should share one `SigningStreams`, given to each `Rec
 on their own they would each accept the same frame once. When the memory of senders is
 full, a new sender takes the place of one that was silent for over a minute.
 
+**Deprecated, superseded, work in progress.** The definitions mark messages, enums and
+entries so. The generated headers keep the marks as annotations
+(`mav::deprecated{"2020-06", "MISSION_ITEM_INT"}`, `mav::superseded{...}`, `mav::wip`), and
+`mav::marks_of(^^msg::MISSION_ITEM)` reads them at compile time, with the date and the
+replacement. The compiler says nothing about them by default, so that new definitions do
+not break a build that treats warnings as errors. `-DMAV_WARN_DEPRECATED`,
+`-DMAV_WARN_SUPERSEDED` and `-DMAV_WARN_WIP` make each kind `[[deprecated]]`: the compiler
+then warns where the program names something marked, and not where the library or code
+that goes through a dialect by reflection meets it.
+
 **Signing can be left out.** A program that encodes carries the code that signs and SHA-256
 with it, also if it never signs: about 1.1 KB on a Cortex-M. `-DMAV_NO_SIGNING`, given to
 every file of the program alike, leaves them out. `SigningLink` is then a type without a
@@ -284,6 +294,7 @@ definitions as the further ones.
 | `fuzz.cpp` | streams of both forms of frame built from arbitrary bytes: the frames found do not depend on how the stream is cut, every byte is accounted for, every message decodes, encodes back and writes as clean text |
 | `all_dialects_test.cpp` | all dialects of `all.xml` compile together |
 | `same_name_test.cpp`, `same_name.xml` | a message and an enum with one name |
+| `marks_test.cpp`, `marks.xml` | deprecated, superseded and work in progress: the marks are read; no warning by default, and with `MAV_WARN_...` one for each marked thing the program names |
 | `router_test.cpp` | the router's table against a model; prints a throughput figure |
 | `no_signing_test.cpp` | built with `MAV_NO_SIGNING`: encoding and parsing work, the hash is not in the program, code that signs does not compile |
 | `crc_test.cpp`, `sha256_test.cpp` | the code that runs against the code the compiler evaluates and against known values |

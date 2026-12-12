@@ -63,4 +63,52 @@ inline constexpr bitmask_t bitmask{};
 /// it is asked to. The XML has no such mark: the generator knows these fields by name.
 inline constexpr secret_t secret{};
 
+/// @name What the definitions say about the standing of a message, an enum or an enum entry
+/// Read them with mav::marks_of() (mav/reflect.hpp).
+/// @{
+
+/// It should not be used any more and may be removed.
+struct deprecated {
+  char since[8];         ///< Year and month, as "2020-06".
+  char replaced_by[64];  ///< What to use in its place, or empty. Text over 63 characters is cut.
+};
+
+/// There is something better in its place, but it stays supported.
+struct superseded {
+  char since[8];         ///< Year and month, as "2020-06".
+  char replaced_by[64];  ///< What to use in its place, or empty. Text over 63 characters is cut.
+};
+
+struct wip_t {};
+/// Work in progress: it may change or go away.
+inline constexpr wip_t wip{};
+
+/// @}
+
 }  // namespace mav
+
+/// @name Warnings for what is marked
+/// The generated headers put these macros on what the definitions mark. They are empty, so
+/// that new definitions do not add warnings to a program that built without. A program
+/// that wants to hear where it names something marked defines MAV_WARN_DEPRECATED,
+/// MAV_WARN_SUPERSEDED or MAV_WARN_WIP, in every file alike; each makes its kind
+/// `[[deprecated]]`, which the compiler reports with -Wdeprecated-declarations.
+/// @{
+#ifdef MAV_WARN_DEPRECATED
+#define MAV_DEPRECATED(text) [[deprecated(text)]]
+#else
+#define MAV_DEPRECATED(text)
+#endif
+#ifdef MAV_WARN_SUPERSEDED
+#define MAV_SUPERSEDED(text) [[deprecated(text)]]
+#else
+#define MAV_SUPERSEDED(text)
+#endif
+#ifdef MAV_WARN_WIP
+#define MAV_WIP [[deprecated("work in progress: it may change or go away")]]
+#else
+#define MAV_WIP
+#endif
+/// @}
+
+namespace mav {}  // namespace mav

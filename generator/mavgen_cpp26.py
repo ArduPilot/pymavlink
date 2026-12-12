@@ -78,6 +78,59 @@ def status_notes(item):
     return notes
 
 
+def cxx_string(text):
+    '''text as a C++ string literal'''
+    return '"%s"' % text.replace('\\', '\\\\').replace('"', '\\"')
+
+
+REPLACED_BY_SIZE = 64   # of mav::deprecated::replaced_by and mav::superseded::replaced_by, with the final zero
+
+
+def marks(deprecated, superseded, wip, annotations=(), indent=''):
+    '''what goes between the keyword (or an entry's name) and what follows, for a message, an
+    enum or an entry with these marks: the macros that can make the compiler warn, and one
+    list of annotations, which starts with those given. Ends with a space unless empty.'''
+    macros = []
+    annotations = list(annotations)
+    for mark, macro, words, annotation in ((deprecated, 'MAV_DEPRECATED', ('since %s', ', replaced by %s'), 'deprecated'),
+                                           (superseded, 'MAV_SUPERSEDED', ('superseded since %s', ' by %s'), 'superseded')):
+        if mark is None:
+            continue
+        since = ' '.join(mark.since.split())
+        replaced_by = ' '.join((mark.replaced_by or '').split())
+        macros.append('%s(%s)' % (macro, cxx_string(words[0] % since + (words[1] % replaced_by if replaced_by else ''))))
+        annotations.append('=mav::%s{%s, %s}' % (annotation, cxx_string(since),
+                                                 cxx_string(replaced_by[:REPLACED_BY_SIZE - 1])))
+    if wip:
+        macros.append('MAV_WIP')
+        annotations.append('=mav::wip')
+    if not annotations:
+        return ''
+    if macros in ([], ['MAV_WIP']):
+        return '%s[[%s]] ' % (''.join(macro + ' ' for macro in macros), ', '.join(annotations))
+    # A macro with its text is long: the annotations go on lines of their own.
+    return '%s\n%s    [[%s]] ' % (' '.join(macros), indent, (',\n%s      ' % indent).join(annotations))
+
+
+def enum_marks(e):
+    '''the marks of an enum: those every declaration of it has. An enum can be declared in
+    several files, and a mark on the whole enum would also fall on the entries of a
+    declaration that does not have it.'''
+    entries = [entry for entry in e.entry if not entry.end_marker]
+    return (e.deprecated if all(entry.enum_deprecated for entry in entries) else None,
+            e.superseded if all(entry.enum_superseded for entry in entries) else None,
+            e.wip and all(entry.enum_wip for entry in entries))
+
+
+def entry_marks(e, entry):
+    '''the marks of an entry: its own, and those of its declaration of the enum where the
+    enum as a whole does not carry them'''
+    deprecated, superseded, wip = enum_marks(e)
+    return (entry.deprecated or (None if deprecated else entry.enum_deprecated),
+            entry.superseded or (None if superseded else entry.enum_superseded),
+            entry.wip or (not wip and entry.enum_wip))
+
+
 def param_notes(entry):
     '''documentation paragraphs for the parameters of a command (an entry of MAV_CMD)'''
     notes = []
@@ -250,6 +303,11 @@ DIALECT_START = '''
 #include "${name}.hpp"}}${{shared_include:
 #include "shared_enums.hpp"}}
 
+// What is marked deprecated here is also named here, as the type of a field for one. That is
+// not a use to warn about (see MAV_WARN_DEPRECATED in mav/annotations.hpp).
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+
 namespace mavlink::${basename} {
 
 '''
@@ -284,8 +342,8 @@ SHARED_END = '''
 '''
 
 DIALECT_ENUM = '''
-${doc}enum class ${bitmask}${name} : ${type} {
-${{entries:${gap}${doc}  ${name} = ${value},
+${doc}enum class ${marks}${name} : ${type} {
+${{entries:${gap}${doc}  ${name}${marks} = ${value},
 }}
 };
 
@@ -329,6 +387,8 @@ ${{entry_parts:      ${part},
 }
 
 }  // namespace mavlink::${basename}
+
+#pragma GCC diagnostic pop
 '''
 
 FEATURES = '''
@@ -351,13 +411,15 @@ def enum_vars(e, enum_types):
     '''template variables of an enum'''
     return {
         'doc': doc([e.description] + status_notes(e)),
-        'bitmask': '[[=mav::bitmask]] ' if e.bitmask else '',
+        'marks': marks(*enum_marks(e), annotations=['=mav::bitmask'] if e.bitmask else []),
         'name': e.name,
         'type': CXX_TYPE[enum_types[e.name]],
         # An empty line between documented entries, not before the first.
         'entries': [{
             'gap': '\n' if index else '',
             'name': enum_remove_prefix(e.name, entry.name),
+            # After the name here, so the space goes in front.
+            'marks': (' ' + marks(*entry_marks(e, entry), indent='  ')).rstrip(),
             'value': entry.value,
             'doc': doc([entry.description] + status_notes(entry) + param_notes(entry), indent='  '),
         } for index, entry in enumerate(entry for entry in e.entry if not entry.end_marker)],
@@ -368,8 +430,9 @@ def message_vars(m, enum_types, visible_enums, messages, dialect):
     '''template variables of a message'''
     return {
         'doc': doc([m.description] + status_notes(m)),
-        'annotation': '[[=mav::message{.id = %u, .crc_extra = %u, .min_len = %u, .max_len = %u}]]' % (
-            m.id, m.crc_extra, m.wire_min_length, m.wire_length),
+        'annotation': marks(m.deprecated, m.superseded, m.wip, annotations=[
+            '=mav::message{.id = %u, .crc_extra = %u, .min_len = %u, .max_len = %u}' % (
+                m.id, m.crc_extra, m.wire_min_length, m.wire_length)]).rstrip(),
         'name': m.name,
         'fields': [{
             'gap': '\n' if index else '',

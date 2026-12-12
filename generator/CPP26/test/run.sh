@@ -86,6 +86,33 @@ mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26_same_name" "$here/test/
 $cxx -std=c++26 -freflection -Wall -Wextra -I"$build/cpp26_same_name" -fsyntax-only "$here/test/same_name_test.cpp"
 echo "a message named like an enum: ok"
 
+# What the definitions mark as deprecated, superseded or work in progress: the marks can be
+# read; the compiler says nothing unless it is asked to, and then exactly where the program
+# names something marked, not where the library or the generated header meets it.
+mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26_marks" "$here/test/marks.xml"
+marks="$cxx -std=c++26 -freflection -Wall -Wextra -I$build/cpp26_marks -fsyntax-only"
+$marks -Werror -DNAME_MARKED "$here/test/marks_test.cpp"
+$marks -Werror -DMAV_WARN_DEPRECATED -DMAV_WARN_SUPERSEDED -DMAV_WARN_WIP "$here/test/marks_test.cpp"
+warned() {  # kind, the names that must be reported, and no others
+  kind=$1
+  shift
+  $marks -DMAV_WARN_$kind -DNAME_MARKED "$here/test/marks_test.cpp" 2>"$build/marks_$kind.txt"
+  if [ "$(grep -c 'warning:' "$build/marks_$kind.txt")" != $# ]; then
+    echo "FAILED: MAV_WARN_$kind: not $# warnings"
+    exit 1
+  fi
+  for name in "$@"; do
+    if ! grep -q "$name' is deprecated" "$build/marks_$kind.txt"; then
+      echo "FAILED: MAV_WARN_$kind: no warning for $name"
+      exit 1
+    fi
+  done
+}
+warned DEPRECATED OLD_THING OLD_MODE NEW_MODE::OLD
+warned SUPERSEDED FORMER_THING NEW_MODE::BETTER_ELSEWHERE
+warned WIP DRAFT_THING DRAFT_MODE NEW_MODE::DRAFT
+echo "marks of the definitions: read, and warned about only where asked and named"
+
 n=0
 for other in "$@"; do
   n=$((n + 1))
