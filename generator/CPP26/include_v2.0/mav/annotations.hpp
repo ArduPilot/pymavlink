@@ -15,6 +15,14 @@
 /// payload, which is in another order (largest element first, extensions last).
 #pragma once
 
+// Every generated header and every header of the library that uses reflection comes through
+// here, so this is where a compiler that cannot build them is told so in one line.
+#if !defined(__cpp_impl_reflection)
+#error "mav: C++26 reflection is needed: GCC 16.2 or later with -std=c++26 -freflection"
+#elif defined(__GNUC__) && !defined(__clang__) && (__GNUC__ < 16 || (__GNUC__ == 16 && __GNUC_MINOR__ < 2))
+#error "mav: GCC 16.2 or later is needed; this is an earlier GCC"
+#endif
+
 #include <cstdint>
 
 namespace mav {
