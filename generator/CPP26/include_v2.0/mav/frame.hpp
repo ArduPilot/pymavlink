@@ -154,7 +154,7 @@ class FrameView {
 
   /// The bytes the CRC covers: everything after the magic up to the end of the payload.
   constexpr std::span<const std::byte> crc_input() const {
-    return bytes_.subspan(1, layout().payload - 1 + payload_size());
+    return bytes_.subspan(1, std::size_t{layout().payload} - 1 + payload_size());
   }
 
   /// The checksum the frame carries.

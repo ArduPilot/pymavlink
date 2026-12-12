@@ -120,7 +120,7 @@ class Parser {
       if (!is_start(kept[0])) {
         // Left over after a frame or a false start: move on to the next start byte.
         const std::size_t skip = to_start(kept);
-        stats_.skipped_bytes += skip;
+        stats_.skipped_bytes += static_cast<std::uint32_t>(skip);
         drop_kept(skip);
         continue;
       }
@@ -149,7 +149,7 @@ class Parser {
     // Then work in the caller's memory.
     while (!chunk.empty()) {
       const std::size_t noise = to_start(chunk);
-      stats_.skipped_bytes += noise;
+      stats_.skipped_bytes += static_cast<std::uint32_t>(noise);
       chunk = chunk.subspan(noise);
       if (chunk.empty()) {
         return;
@@ -294,7 +294,7 @@ class Parser {
 
   constexpr void skip(const Candidate& c) {
     ++stats_.unknown_frames;
-    stats_.skipped_bytes += c.size;
+    stats_.skipped_bytes += static_cast<std::uint32_t>(c.size);
   }
 
   constexpr void drop_kept(std::size_t count) {

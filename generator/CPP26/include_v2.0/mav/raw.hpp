@@ -234,7 +234,7 @@ constexpr std::size_t join_frame(const FrameParts& parts, std::span<std::byte> o
   std::copy(parts.payload.begin(), parts.payload.end(), out.begin() + at.payload);
   detail::store_le(&out[end], 2, parts.crc);
   if (is_signed) {
-    std::copy(parts.signature.begin(), parts.signature.end(), out.begin() + end + crc_size);
+    std::copy(parts.signature.begin(), parts.signature.end(), out.subspan(end + crc_size).begin());
   }
   return size;
 }

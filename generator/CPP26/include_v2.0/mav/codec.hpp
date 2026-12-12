@@ -378,7 +378,7 @@ class Sender {
 
  private:
   constexpr std::size_t sent(std::size_t size) {
-    sequence_ += size != 0;
+    sequence_ = static_cast<std::uint8_t>(sequence_ + (size != 0));
     return size;
   }
 
