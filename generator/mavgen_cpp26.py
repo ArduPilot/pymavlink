@@ -251,6 +251,8 @@ def field_type(f, enum_types, visible_enums, messages=frozenset(), dialect=None)
 
     `messages` are the names of the messages that namespace msg of `dialect` has: an enum
     with the name of one of them is hidden there and has to be named in full.'''
+    # A target is one byte on the wire in every definition there is, and the library reads
+    # and writes it as that. Nothing here checks that the XML says uint8_t.
     if f.is_target_system:
         return 'mav::SystemId'
     if f.is_target_component:
