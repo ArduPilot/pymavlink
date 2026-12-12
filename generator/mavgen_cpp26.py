@@ -188,10 +188,13 @@ def field_type(f, enum_types, visible_enums):
     return field_enum(f, enum_types, visible_enums) or CXX_TYPE[f.type]
 
 
-# Fields that hold a key or a password, by name in any message: SETUP_SIGNING.secret_key,
-# AUTH_KEY.key, CHANGE_OPERATOR_CONTROL.passkey, WIFI_CONFIG_AP.password, AIRLINK_AUTH.password.
-# The XML does not mark them, so a new one has to be added here.
-SECRET_FIELDS = ('key', 'passkey', 'password', 'secret_key')
+# Fields that hold a key, a password or a PIN, by name in any message: SETUP_SIGNING.secret_key,
+# AUTH_KEY.key, CHANGE_OPERATOR_CONTROL.passkey, WIFI_CONFIG_AP.password, AIRLINK_AUTH.password,
+# CELLULAR_CONFIG.pin, new_pin, puk and new_puk.
+# The XML does not mark them, so a new one has to be added here. CPP26/test/generator_checks.py
+# fails on an array field with a telling name that is neither here nor in its own list of
+# fields looked at and found harmless.
+SECRET_FIELDS = ('key', 'passkey', 'password', 'secret_key', 'pin', 'new_pin', 'puk', 'new_puk')
 
 
 def field_annotations(m, f, index):

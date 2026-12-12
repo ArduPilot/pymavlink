@@ -148,7 +148,7 @@ def without_nan(value):
 
 # Fields that hold a key or a password. Their value is written only on request: here in the
 # JSON with numbers, and not in the JSON with names or in the YAML.
-SECRET_FIELDS = {'key', 'passkey', 'password', 'secret_key'}
+SECRET_FIELDS = {'key', 'passkey', 'password', 'secret_key', 'pin', 'new_pin', 'puk', 'new_puk'}
 SECRET_PLACEHOLDER = '<secret>'
 
 

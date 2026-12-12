@@ -25,6 +25,9 @@ flags="-std=c++26 -freflection -Wall -Wextra -Wno-missing-field-initializers -I$
 mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26" "$xml/common.xml"
 mavgen --lang C --wire-protocol 2.0 -o "$build/c" "$xml/common.xml"
 
+# The generator alone: which fields it takes for secrets, which dialect names it refuses.
+PYTHONPATH="$build/src" python3 "$here/test/generator_checks.py" "$xml" "$@"
+
 # Compile-time tests: passing means it compiles. Built as the firmware would build it.
 $cxx $flags -fno-exceptions -fno-rtti -c "$here/test/static_test.cpp" -o "$build/static_test.o"
 echo "static tests: ok"

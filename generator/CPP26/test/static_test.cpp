@@ -954,6 +954,10 @@ static_assert(mav::detail::has_annotation<mav::secret_t>(^^SETUP_SIGNING::secret
               mav::detail::has_annotation<mav::secret_t>(^^AUTH_KEY::key) &&
               mav::detail::has_annotation<mav::secret_t>(^^CHANGE_OPERATOR_CONTROL::passkey) &&
               mav::detail::has_annotation<mav::secret_t>(^^WIFI_CONFIG_AP::password) &&
+              mav::detail::has_annotation<mav::secret_t>(^^CELLULAR_CONFIG::pin) &&
+              mav::detail::has_annotation<mav::secret_t>(^^CELLULAR_CONFIG::new_pin) &&
+              mav::detail::has_annotation<mav::secret_t>(^^CELLULAR_CONFIG::puk) &&
+              !mav::detail::has_annotation<mav::secret_t>(^^CELLULAR_CONFIG::enable_pin) &&
               !mav::detail::has_annotation<mav::secret_t>(^^SETUP_SIGNING::initial_timestamp) &&
               !mav::detail::has_annotation<mav::secret_t>(^^WIFI_CONFIG_AP::ssid));
 constexpr SETUP_SIGNING setup_signing() {

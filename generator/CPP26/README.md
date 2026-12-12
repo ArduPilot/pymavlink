@@ -222,9 +222,9 @@ This is the one place where the cost is per message of the dialect and not per m
 used: `visit` instantiates its function for all of them.
 
 Keys and passwords stay out of the text. The XML does not say which fields those are, so
-the generator has a short list of field names (`secret_key`, `key`, `passkey`, `password`)
-and marks them `[[=mav::secret]]`; the writers put `"<secret>"` in their place unless
-`TextOptions::secrets` is set.
+the generator has a short list of field names (`secret_key`, `key`, `passkey`, `password`,
+`pin`, `puk` and the like) and marks them `[[=mav::secret]]`; the writers put `"<secret>"`
+in their place unless `TextOptions::secrets` is set.
 
 **Speed where it is free.** The CRC is computed eight bytes at a time with tables (4 KiB of
 constant data; `-DMAV_CRC_NO_TABLES` removes them). SHA-256 uses the x86 SHA or ARMv8 SHA2
