@@ -9,6 +9,7 @@ in CPP26/include_v2.0/mav, which reads the annotations by reflection.
 Released under GNU GPL version 3 or later
 '''
 import os
+import re
 import textwrap
 
 from . import mavparse, mavtemplate
@@ -434,11 +435,33 @@ def copy_fixed_headers(directory):
         shutil.copy(src, dest)
 
 
+CXX_KEYWORDS = frozenset('''
+    alignas alignof and and_eq asm auto bitand bitor bool break case catch char char8_t char16_t char32_t class compl
+    concept const consteval constexpr constinit const_cast continue contract_assert co_await co_return co_yield decltype
+    default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int
+    long mutable namespace new noexcept not not_eq nullptr operator or or_eq private protected public register
+    reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this
+    thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while xor
+    xor_eq'''.split())
+
+
+def check_dialect_names(xml_list):
+    '''a dialect becomes the namespace mavlink::<file name>, so the name must be fit for one'''
+    for xml in xml_list:
+        name = xml.basename
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', name) or name in CXX_KEYWORDS:
+            raise ValueError("C++26: the dialect file name '%s' cannot be a C++ namespace; rename the file" % name)
+        if name == 'shared':
+            raise ValueError("C++26: a dialect cannot be called 'shared': mavlink::shared holds the enums that "
+                             "several dialects add to")
+
+
 def generate(basename, xml_list):
     '''generate annotated C++26 headers, one per dialect'''
     for xml in xml_list:
         if xml.wire_protocol_version != mavparse.PROTOCOL_2_0:
             raise ValueError("C++26 implementation only supports --wire-protocol=2.0")
+    check_dialect_names(xml_list)
     print("Generating C++26 headers in directory %s" % basename)
     mavparse.mkdir_p(basename)
     by_name = {xml.basename: xml for xml in xml_list}

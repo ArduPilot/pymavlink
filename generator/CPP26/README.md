@@ -247,6 +247,7 @@ definitions as the further ones.
 | `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, sequence numbers, text, annotations against reflection |
 | `interop_c.cpp` | random messages against the generated C library: same bytes, each side parses the other; signed frames; parameter union |
 | `parser_c.cpp` | random noisy streams: every undamaged frame is found unless garbage that passes for a frame covers it, compared with a reference scan and the C parser; clean streams: no frame is found inside the payload of an unknown message |
+| `generator_checks.py` | every array field whose name hints at a secret is marked `mav::secret` or was reviewed; dialect names that cannot be namespaces are refused |
 | `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each |
 | `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions; its JSON against the values sent and its YAML against the JSON; signing: the same bytes from both signers, and the same verdict from both receivers on frames signed by either side: new ones, ones with an old timestamp, accepted ones sent again byte for byte, first frames up to and over a minute late, damaged, wrongly keyed and unsigned ones |
 | `fuzz.cpp` | streams built from arbitrary bytes: the frames found do not depend on how the stream is cut, every byte is accounted for, every message decodes, encodes back and writes as clean text |
