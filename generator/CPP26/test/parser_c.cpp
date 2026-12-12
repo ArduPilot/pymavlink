@@ -6,8 +6,9 @@
 //    reference_scan), however the stream is cut into chunks, and nothing with a bad CRC;
 //  - every undamaged frame must be found, unless something that starts earlier overlaps it:
 //    a valid frame (a cut frame is now and then completed by the bytes that follow it with a
-//    CRC that fits by chance), or garbage that looks like a frame of an unknown message and
-//    ends right before a start byte, which the parser passes over whole;
+//    CRC that fits by chance), or something the parser passes over whole because it ends
+//    right before a start byte: garbage that looks like a frame of an unknown message, or
+//    what looks like a frame of a known one, fails its check and comes right after a frame;
 //  - every frame the C parser accepts must be among ours, with the same exception.
 // The C parser may miss frames that follow garbage (it skips the claimed length of a false
 // start); how many is printed for information.
@@ -203,12 +204,14 @@ std::vector<Bytes> parse_c(const Bytes& stream) {
 
 // What the parser is specified to find, written as simply as possible: go through the stream,
 // at each start byte take the frame if it is complete, known and has a good CRC; pass over
-// it if it is complete, unknown and followed by a start byte or by the end of the stream;
-// otherwise move on by one byte. What was passed over goes into `passed`.
+// it if it is complete, followed by a start byte or by the end of the stream, and either
+// unknown or right behind a frame that was taken or passed over; otherwise move on by one
+// byte. What was passed over goes into `passed`.
 std::vector<Span> reference_scan(const Bytes& stream, std::vector<Span>& passed) {
   std::vector<Span> found;
   const auto bytes = std::as_bytes(std::span(stream));
   std::size_t at = 0;
+  bool in_step = true;  // nothing was given up as noise since the last frame
   while (at < bytes.size()) {
     std::size_t size = 0;
     if (stream[at] == mav::magic_v2 && at + 3 <= bytes.size() && (stream[at + 2] & ~mav::iflag_known) == 0) {
@@ -225,16 +228,20 @@ std::vector<Span> reference_scan(const Bytes& stream, std::vector<Span>& passed)
       if (entry != nullptr && (crc.add(entry->crc_extra), crc.value() == frame.crc())) {
         found.push_back({at, size});
         at += size;
+        in_step = true;
         continue;
       }
       const std::size_t end = at + size;
-      if (entry == nullptr && (end == stream.size() || stream[end] == mav::magic_v2 || stream[end] == mav::magic_v1)) {
+      if ((entry == nullptr || in_step) &&
+          (end == stream.size() || stream[end] == mav::magic_v2 || stream[end] == mav::magic_v1)) {
         passed.push_back({at, size});
         at += size;
+        in_step = true;
         continue;
       }
     }
     ++at;
+    in_step = false;
   }
   return found;
 }
@@ -319,8 +326,8 @@ int main() {
     found_by_c += static_cast<long>(c.size());
   }
   std::printf(
-      "noisy streams: %ld undamaged frames sent, %ld of them overlapped by a chance frame, %ld under garbage that "
-      "looked like an unknown frame; found: ours %ld (%ld of them MAVLink 1), C parser %ld; %d failures\n",
+      "noisy streams: %ld undamaged frames sent, %ld of them overlapped by a chance frame, %ld under something that "
+      "was passed over whole; found: ours %ld (%ld of them MAVLink 1), C parser %ld; %d failures\n",
       intact, overlapped, passed_over, found, found_v1, found_by_c, failures);
 
   // Clean streams: exactly the frames outside the tunnels, however the stream is cut.

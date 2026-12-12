@@ -163,19 +163,23 @@ router works on this layer alone and never instantiates a message type. The type
 or unknown message, CRC good or bad or not checkable, and with `Receiver` the result of the
 signature check. Whether to drop a frame with a bad signature, or to forward a message the
 table does not know, is for the application: a router and a flight controller answer
-differently. By default only frames with a good CRC are delivered, and after noise or a
-frame that fails its check the search goes on from the next byte, so a real frame inside a
-false one is not lost. A frame that lies whole in the caller's buffer is not copied.
+differently. By default only frames with a good CRC are delivered, and after noise the
+search goes on from the next byte, so a real frame inside a false one is not lost. A frame
+that lies whole in the caller's buffer is not copied.
 
-**A frame of an unknown message is not searched.** Its CRC cannot be checked, and its
-payload may be a file or a tunnelled byte stream that somebody else wrote. If it were
-searched like noise, a frame written into that payload would be delivered under the name
-of whoever carried it. So such a frame is passed over whole when the start of the next
-frame follows it, or the end of the data at `flush()`; only when something else follows is
-it taken for noise and searched. In the test with heavy noise, where every fourth noise
-byte is a start byte, this costs 3.6 % of the undamaged frames. With MAVLink 2 alone it
-was 0.7 %, against 12 % for passing over every such frame blindly, as the C parser does:
-the start of a MAVLink 1 frame has no flags byte that would give a false one away.
+**A frame that is not delivered is not searched either.** The CRC of an unknown message
+cannot be checked, and its payload may be a file or a tunnelled byte stream that somebody
+else wrote. If it were searched like noise, a frame written into that payload would be
+delivered under the name of whoever carried it. So such a frame is passed over whole when
+the start of the next frame follows it, or the end of the data at `flush()`; only when
+something else follows is it taken for noise and searched. A frame of a known message
+that fails its check is judged the same way when it comes right after another frame: one
+wrong bit in a frame must not be enough to have its payload searched. After noise, what
+looks like a frame and fails its check is taken for more noise and searched. In the test
+with heavy noise, where every fourth noise byte is a start byte, the two rules cost 4.0 %
+of the undamaged frames, the first alone 3.6 %. With MAVLink 2 alone the first cost
+0.7 %, against 12 % for passing over every such frame blindly, as the C parser does: the
+start of a MAVLink 1 frame has no flags byte that would give a false one away.
 A parser that is out of step, after noise or a late start, can still find a frame inside
 a payload, like any MAVLink parser: against that only signing helps.
 
@@ -287,7 +291,7 @@ definitions as the further ones.
 | --- | --- |
 | `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, sequence numbers, MAVLink 1, text, annotations against reflection |
 | `interop_c.cpp` | random messages against the generated C library: same bytes as MAVLink 2 and as MAVLink 1, each side parses the other; signed frames; parameter union |
-| `parser_c.cpp` | random noisy streams of MAVLink 2 and MAVLink 1 frames: every undamaged frame is found unless garbage that passes for a frame covers it, compared with a reference scan and the C parser; clean streams: no frame is found inside the payload of an unknown message |
+| `parser_c.cpp` | random noisy streams of MAVLink 2 and MAVLink 1 frames: every undamaged frame is found unless something that is passed over whole covers it, compared with a reference scan and the C parser; clean streams: no frame is found inside the payload of an unknown message |
 | `generator_checks.py` | every array field whose name hints at a secret is marked `mav::secret` or was reviewed; dialect names that cannot be namespaces are refused |
 | `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each, and 200 more as MAVLink 1 for the 142 messages it can carry |
 | `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions, also as MAVLink 1; its JSON against the values sent and its YAML against the JSON; signing: the same bytes from both signers, and the same verdict from both receivers on frames signed by either side: new ones, ones with an old timestamp, accepted ones sent again byte for byte, first frames up to and over a minute late, damaged, wrongly keyed and unsigned ones |

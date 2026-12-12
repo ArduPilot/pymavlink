@@ -529,6 +529,35 @@ static_assert(every_cut_gives(stream_of({tunnel, encode(heartbeat)}), {1'000'000
 static_assert(every_cut_gives(stream_of({tunnel}, {std::byte{0}}),
                               {1'023, 0, tunnel_size + 1 - static_cast<std::uint32_t>(smuggled.size)}));
 
+// A frame of a known message that fails its check, with a frame in its payload: one wrong
+// bit must not be enough to have the payload searched. Right after a frame it is the next
+// frame, damaged, and is passed over whole like an unknown one.
+constexpr Encoded damaged_carrier() {
+  FILE_TRANSFER_PROTOCOL carrier{};
+  for (std::size_t i = 0; i < smuggled.size; ++i) {
+    carrier.payload[i] = std::to_integer<std::uint8_t>(smuggled.bytes[i]);
+  }
+  Encoded e = encode(carrier, {255, 190});
+  e.bytes[4] ^= std::byte{1};  // the sequence number
+  return e;
+}
+constexpr std::uint32_t carrier_size = static_cast<std::uint32_t>(damaged_carrier().size);
+static_assert(every_cut_gives(stream_of({encode(heartbeat), damaged_carrier(), encode(heartbeat)}),
+                              {1'000'000, 0, carrier_size}));
+static_assert(every_cut_gives(stream_of({damaged_carrier(), encode(heartbeat)}), {1'000, 0, carrier_size}));
+static_assert(every_cut_gives(stream_of({encode(heartbeat), damaged_carrier()}), {1'000, 0, carrier_size}));
+// After noise it is taken for more noise and searched, as noise is.
+constexpr Encoded one_noise_byte() {
+  Encoded e;
+  e.size = 1;
+  return e;
+}
+static_assert(every_cut_gives(stream_of({one_noise_byte(), damaged_carrier(), encode(heartbeat)}),
+                              {1'023'000, 0, 1 + carrier_size - static_cast<std::uint32_t>(smuggled.size)}));
+// Asked to deliver frames with a wrong CRC, the parser delivers it and goes on behind it.
+static_assert(every_cut_gives(stream_of({damaged_carrier(), encode(heartbeat)}), {1'110'000, 0, 0},
+                              {.deliver_bad_crc = true}));
+
 // Links with one key that remember their senders together: a frame accepted on one is a
 // replay on the other. Each on its own would accept it once more.
 constexpr bool receivers_share_senders() {
