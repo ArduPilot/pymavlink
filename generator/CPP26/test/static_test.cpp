@@ -660,6 +660,44 @@ constexpr bool noise_is_searched_up_to_a_limit() {
 }
 static_assert(noise_is_searched_up_to_a_limit());
 
+// reset() makes the parser as new: the unfinished frame is forgotten, and what comes next is
+// taken for the start of a frame, whatever came before.
+constexpr bool reset_starts_anew() {
+  mav::Parser parser{table};
+  int frames = 0, found_inside = 0;
+  const auto on_frame = [&](const mav::Received& r) {
+    ++frames;
+    found_inside += r.frame.message_id() == mav::id_of<PARAM_SET>;
+  };
+  const auto feed = [&](const Encoded& e, std::size_t size) {
+    parser.feed(std::span<const std::byte>(e.bytes).first(size), on_frame);
+  };
+  const Encoded beat = encode(heartbeat);
+  feed(beat, beat.size / 2);  // the start of a frame, kept
+  parser.reset();
+  feed(beat, beat.size);
+  bool ok = frames == 1 && parser.stats().skipped_bytes == 0;  // the kept half was not given up byte by byte
+
+  feed(one_noise_byte(), 1);
+  parser.reset();
+  feed(damaged_carrier(), damaged_carrier().size);  // as if right after a frame: not searched
+  feed(beat, beat.size);
+  ok = ok && frames == 2 && found_inside == 0;
+
+  // Nor is the work wasted on noise remembered.
+  Encoded failing = beat;
+  failing.bytes[4] ^= std::byte{1};
+  feed(one_noise_byte(), 1);
+  for (std::size_t checked = 0; checked < 2 * mav::Parser::noise_limit; checked += failing.size) {
+    feed(failing, failing.size);
+  }
+  parser.reset();
+  feed(one_noise_byte(), 1);
+  feed(damaged_carrier(), damaged_carrier().size);
+  return ok && found_inside == 1;
+}
+static_assert(reset_starts_anew());
+
 // Links with one key that remember their senders together: a frame accepted on one is a
 // replay on the other. Each on its own would accept it once more.
 constexpr bool receivers_share_senders() {
