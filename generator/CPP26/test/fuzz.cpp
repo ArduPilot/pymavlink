@@ -15,12 +15,14 @@
 // An input is not fed to the parser as it is: random bytes almost never carry a right CRC, so
 // the decoders would not be reached. It is read as a recipe for a stream instead:
 //
-//   byte 0   what the receiver delivers and whether it checks signatures
+//   byte 0   what the receiver delivers, whether it checks signatures and whether it reads
+//            MAVLink 1
 //   byte 1   how the stream is cut into chunks
 //   then records until the input ends, each starting with a byte whose lowest bit says what
-//   follows: noise (bytes copied as they are) or a frame. A frame is built with any header
-//   the format allows, any payload of any length, and the CRC the message needs, or a wrong
-//   one; if signed, with a right signature or with input bytes in its place.
+//   follows: noise (bytes copied as they are) or a frame, and whose next bit makes the frame
+//   a MAVLink 1 one. A frame is built with any header the format allows, any payload of any
+//   length, and the CRC the message needs, or a wrong one; if signed, with a right signature
+//   or with input bytes in its place.
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -66,7 +68,9 @@ constexpr mav::SigningKey key = [] {
 struct Totals {
   unsigned long stream_bytes = 0;
   unsigned long frames = 0;
+  unsigned long v1_frames = 0;
   unsigned long messages = 0;
+  unsigned long v1_messages = 0;
   unsigned long good_signatures = 0;
 } totals;
 
@@ -112,7 +116,7 @@ void append_le(Bytes& to, std::uint32_t value, std::size_t count) {
 }
 
 // One frame, built from input bytes.
-void add_frame(Input& in, Bytes& stream) {
+void add_frame(Input& in, Bytes& stream, bool v1) {
   const std::uint8_t choice = in.byte();
   const bool any_id = choice & 0x01;
   const bool wrong_crc = choice & 0x02;
@@ -122,7 +126,10 @@ void add_frame(Input& in, Bytes& stream) {
 
   const std::span<const mav::Entry> entries = mavlink::common::entries();
   const std::uint32_t number = in.byte() | (in.byte() << 8) | (in.byte() << 16);
-  const mav::MessageId id = any_id ? mav::MessageId{number} : entries[number % entries.size()].id;
+  mav::MessageId id = any_id ? mav::MessageId{number} : entries[number % entries.size()].id;
+  if (v1 && std::to_underlying(id) > 255) {
+    id = mav::MessageId{number & 0xff};
+  }
   const mav::Entry* entry = table.find(id);
   const std::uint8_t crc_extra = entry ? entry->crc_extra : in.byte();
 
@@ -135,6 +142,21 @@ void add_frame(Input& in, Bytes& stream) {
   const std::span<const std::uint8_t> payload = in.take(in.byte());
 
   Bytes frame;
+  if (v1) {
+    frame.push_back(static_cast<std::byte>(mav::magic_v1));
+    frame.push_back(static_cast<std::byte>(payload.size()));
+    frame.push_back(static_cast<std::byte>(sequence));
+    frame.push_back(static_cast<std::byte>(system));
+    frame.push_back(static_cast<std::byte>(component));
+    frame.push_back(static_cast<std::byte>(std::to_underlying(id)));
+    append(frame, payload);
+    mav::Crc crc;
+    crc.add(std::span<const std::byte>(frame).subspan(1));
+    crc.add(crc_extra);
+    append_le(frame, crc.value() ^ (wrong_crc ? 0x0100u : 0u), 2);
+    stream.insert(stream.end(), frame.begin(), frame.end());
+    return;
+  }
   frame.push_back(static_cast<std::byte>(mav::magic_v2));
   frame.push_back(static_cast<std::byte>(payload.size()));
   frame.push_back(static_cast<std::byte>(incompat));
@@ -173,7 +195,7 @@ Bytes build_stream(Input& in) {
   while (!in.empty() && stream.size() < longest_stream) {
     const std::uint8_t kind = in.byte();
     if (kind & 1) {
-      add_frame(in, stream);
+      add_frame(in, stream, (kind & 2) != 0);
     } else {
       append(stream, in.take(kind >> 1));
     }
@@ -280,6 +302,29 @@ void check_message(mav::FrameView frame) {
     check(mav::decode(*encoded, again), "the encoder's frame does not decode");
     check(mav::encode(again, from, frame.sequence(), second) == size && first == second,
           "encode, decode, encode changes the message");
+
+    // As a MAVLink 1 frame: refused exactly when it does not fit, and else the message
+    // without its extension fields, which decodes and encodes to the same bytes again.
+    mav::SystemId target = 0;
+    if constexpr (mav::Targeted<M>) {
+      target = mav::target(msg).system;
+    }
+    const bool fits = mav::message_info<M>.id <= 255 && from.system <= 255 && target <= 255;
+    const std::size_t old_size = mav::encode_v1(msg, from, frame.sequence(), first);
+    check(old_size == (fits ? mav::header_size_v1 + mav::message_info<M>.min_len + mav::crc_size : 0),
+          "MAVLink 1 frame of the wrong size, or one where there can be none");
+    if (fits) {
+      const auto old_frame = mav::FrameView::from(std::span<const std::byte>(first).first(old_size));
+      check(old_frame.has_value() && old_frame->version() == mav::Version::v1 &&
+                mav::crc_ok(*old_frame, mav::message_info<M>.crc_extra) && mav::source_of(*old_frame) == from,
+            "the encoder wrote a bad MAVLink 1 frame");
+      M old{};
+      check(mav::decode(*old_frame, old), "the encoder's MAVLink 1 frame does not decode");
+      check(mav::encode_v1(old, from, frame.sequence(), second) == old_size &&
+                std::equal(first.begin(), first.begin() + old_size, second.begin()),
+            "encode, decode, encode changes the MAVLink 1 frame");
+      ++totals.v1_messages;
+    }
   });
   check(known, "a frame with a good CRC is not a message of the dialect");
   ++totals.messages;
@@ -289,7 +334,8 @@ void run(std::span<const std::uint8_t> data) {
   Input in{data};
   const std::uint8_t setup = in.byte();
   const std::uint8_t cut = in.byte();
-  const mav::ParserOptions options{.deliver_unknown = (setup & 1) != 0, .deliver_bad_crc = (setup & 2) != 0};
+  const mav::ParserOptions options{
+      .deliver_unknown = (setup & 1) != 0, .deliver_bad_crc = (setup & 2) != 0, .mavlink1 = (setup & 8) == 0};
   const bool signing = setup & 4;
   const Bytes stream = build_stream(in);
   totals.stream_bytes += stream.size();
@@ -300,16 +346,20 @@ void run(std::span<const std::uint8_t> data) {
   check(whole.seen == pieces.seen, "the frames found depend on how the stream is cut");
   check(whole.stats.frames == pieces.stats.frames && whole.stats.skipped_bytes == pieces.stats.skipped_bytes &&
             whole.stats.crc_errors == pieces.stats.crc_errors &&
-            whole.stats.unknown_frames == pieces.stats.unknown_frames,
+            whole.stats.unknown_frames == pieces.stats.unknown_frames &&
+            whole.stats.v1_frames == pieces.stats.v1_frames,
         "the counters depend on how the stream is cut");
 
   mav::Router<64> router{all_links};
   mav::SequenceTracker<4> tracker;
   std::size_t delivered = 0;
   std::size_t bad = 0;
+  std::size_t old_frames = 0;
   for (const Seen& seen : whole.seen) {
     const auto frame = mav::FrameView::from(seen.bytes);
     check(frame.has_value(), "a delivered frame is not a frame");
+    old_frames += frame->version() == mav::Version::v1;
+    check(frame->version() == mav::Version::v2 || !frame->is_signed(), "a signed MAVLink 1 frame");
     delivered += seen.bytes.size();
     ++totals.frames;
     totals.good_signatures += seen.signature == mav::SignatureStatus::good;
@@ -352,6 +402,9 @@ void run(std::span<const std::uint8_t> data) {
     }
   }
   check(whole.stats.frames == whole.seen.size(), "the frame counter is wrong");
+  check(whole.stats.v1_frames == old_frames && (options.mavlink1 || old_frames == 0),
+        "the MAVLink 1 counter is wrong, or such a frame was delivered without being asked for");
+  totals.v1_frames += old_frames;
   check(whole.stats.crc_errors >= bad && (options.deliver_bad_crc ? whole.stats.crc_errors == bad : bad == 0),
         "the CRC error counter is wrong");
   check(tracker.total().received == whole.seen.size() - bad && tracker.senders().size() <= 4,
@@ -392,9 +445,10 @@ int run_random(unsigned long count, std::uint64_t state) {
     run(data);
   }
   std::printf(
-      "fuzz: %lu random inputs, %lu stream bytes, %lu frames delivered, %lu messages decoded and encoded again, "
-      "%lu good signatures; no check failed\n",
-      count, totals.stream_bytes, totals.frames, totals.messages, totals.good_signatures);
+      "fuzz: %lu random inputs, %lu stream bytes, %lu frames delivered (%lu of them MAVLink 1), %lu messages decoded "
+      "and encoded again (%lu also as MAVLink 1), %lu good signatures; no check failed\n",
+      count, totals.stream_bytes, totals.frames, totals.v1_frames, totals.messages, totals.v1_messages,
+      totals.good_signatures);
   return 0;
 }
 

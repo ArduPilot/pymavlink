@@ -4,8 +4,11 @@ Compares the C++26 library with pymavlink, in both directions, for every message
 
   1. The C++ side encodes random messages. pymavlink must decode each frame to the same field
      values, and must encode those values to the same bytes.
-  2. pymavlink encodes random messages of its own. The C++ side must decode each frame to the
-     same field values.
+     Then the same as MAVLink 1 frames, for the messages with an ID that fits. pymavlink puts
+     the extension fields into a MAVLink 1 frame, which the C library and the C++ side do not:
+     there the bytes must be the same up to the end of the C++ frame's payload.
+  2. pymavlink encodes random messages of its own, some of them as MAVLink 1 frames. The C++
+     side must decode each frame to the same field values.
   3. The C++ side writes the messages of step 2 as JSON and as YAML (mav/text.hpp). The JSON
      must hold the values pymavlink sent; the YAML must read back as the same data as the JSON.
      Keys and passwords must be hidden where their values were not asked for.
@@ -381,16 +384,51 @@ def main():
         if again != frame:
             fail(name, 'pymavlink encodes the same values differently\n  C++:    %s\n  Python: %s' % (frame_hex, again.hex()))
 
-    # 2. pymavlink encodes, C++ decodes.
+    # The same as MAVLink 1.
+    emitted_v1 = subprocess.run([tool, 'emit-v1', str(count)], check=True, capture_output=True,
+                                text=True).stdout.splitlines()
+    for line in emitted_v1:
+        frame_hex, sequence, system, component, text = line.split(' ', 4)
+        frame = bytes.fromhex(frame_hex)
+        name = text.split(' ', 1)[0]
+        try:
+            msg = dialect.MAVLink(None).parse_char(frame)
+        except dialect.MAVError as error:
+            fail(name, 'pymavlink refused the MAVLink 1 frame: %s' % error)
+            continue
+        if msg is None or msg.get_type() != name or frame[0] != dialect.PROTOCOL_MARKER_V1:
+            fail(name, 'pymavlink did not find the message in the MAVLink 1 frame %s' % frame_hex)
+            continue
+        if (msg.get_seq(), msg.get_srcSystem(), msg.get_srcComponent()) != (int(sequence), int(system), int(component)):
+            fail(name, 'pymavlink read another header of a MAVLink 1 frame')
+        seen = text_of(type(msg), [getattr(msg, field) for field in msg.fieldnames])
+        if seen != text:
+            fail(name, 'pymavlink decoded other values from MAVLink 1\n  C++:    %s\n  Python: %s' % (text, seen))
+            continue
+        sender = dialect.MAVLink(None, srcSystem=int(system), srcComponent=int(component))
+        sender.seq = int(sequence)
+        again = msg.pack(sender, force_mavlink1=True)
+        payload_end = 6 + frame[1]
+        if again[2:payload_end] != frame[2:payload_end] or (len(again) == len(frame) and again != frame):
+            fail(name, 'pymavlink encodes the same values differently for MAVLink 1\n  C++:    %s\n  Python: %s' % (
+                frame_hex, again.hex()))
+
+    # 2. pymavlink encodes, C++ decodes. One frame in four of a message that fits is MAVLink 1.
     rng = random.Random(20261211)
     sent = []
+    sent_v1 = 0
     for cls in dialect.mavlink_map.values():
-        for _ in range(count):
+        for n in range(count):
             values = random_values(rng, cls)
+            v1 = cls.id <= 255 and n % 4 == 3
+            if v1 and cls.target_system_fieldname is not None:
+                values[cls.fieldnames.index(cls.target_system_fieldname)] %= 256
             sender = dialect.MAVLink(None, srcSystem=rng.choice([rng.randint(1, 255), rng.randint(256, 2**32 - 1)]),
                                      srcComponent=rng.randint(0, 255))
+            sender.srcSystem = sender.srcSystem % 255 + 1 if v1 else sender.srcSystem
             sender.seq = rng.randint(0, 255)
-            frame = cls(*values).pack(sender)
+            frame = cls(*values).pack(sender, force_mavlink1=v1)
+            sent_v1 += v1
             sent.append((frame.hex(), '%d %d %d %s' % (sender.seq, sender.srcSystem, sender.srcComponent,
                                                       text_of(cls, values)), cls, values))
     frames = ''.join(frame_hex + '\n' for frame_hex, _, _, _ in sent)
@@ -412,6 +450,8 @@ def main():
 
     print('pymavlink: %d message types; %d frames C++ to Python and back, %d frames Python to C++; %d failures' % (
         len(dialect.mavlink_map), len(emitted), len(sent), failures))
+    print('pymavlink, MAVLink 1: %d frames C++ to Python and back, %d of the frames Python to C++; %d failures in all' % (
+        len(emitted_v1), sent_v1, failures))
     print('text: %d messages as JSON against the values sent, %s; %d failures in all' % (
         len(blocks), 'as YAML against the JSON' if yaml is not None else 'YAML not checked (no PyYAML)', failures))
 

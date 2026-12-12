@@ -4,7 +4,8 @@
 // Compile time: for every message, the generated layout annotations and CRC_EXTRA agree with
 // what reflection derives from the struct.
 // Run time: the entry table equals the C library's; and for every message, random payloads
-// framed by the C library decode and re-encode to the same bytes.
+// framed by the C library decode and re-encode to the same bytes. The same as MAVLink 1 frames
+// for every message that MAVLink 1 can carry; the others must be refused.
 #include <common/mavlink.h>
 
 #include <array>
@@ -134,11 +135,72 @@ void round_trip(Random& r) {
   }
 }
 
+int v1_messages = 0;
+
+// The same with MAVLink 1 frames: the C library sends the message without its extension
+// fields, and so must we. Our frame must also pass the C parser unchanged.
+template <class M>
+void round_trip_v1(Random& r) {
+  constexpr mav::message info = mav::message_info<M>;
+  const char* const name = std::meta::identifier_of(^^M).data();
+  std::array<std::byte, mav::max_frame_size> ours{};
+  if (info.id > 255) {
+    expect(mav::encode_v1(M{}, {1, 1}, 0, ours) == 0, "a message ID above 255 went into a MAVLink 1 frame", name);
+    return;
+  }
+  ++v1_messages;
+  mavlink_status_t sender{};
+  sender.flags = MAVLINK_STATUS_FLAG_OUT_MAVLINK1;
+  for (int i = 0; i < 200; ++i) {
+    mavlink_message_t c{};
+    c.msgid = info.id;
+    std::uint8_t* payload = reinterpret_cast<std::uint8_t*>(_MAV_PAYLOAD_NON_CONST(&c));
+    const std::size_t filled = info.max_len ? r.next() % (info.max_len + 1) : 0;
+    for (std::size_t k = 0; k < filled; ++k) {
+      payload[k] = static_cast<std::uint8_t>(r.next() % 4 ? r.next() : 0);
+    }
+    const std::uint32_t system = r.next() % 256;
+    const std::uint8_t component = static_cast<std::uint8_t>(r.next());
+    const std::uint8_t sequence = sender.current_tx_seq;
+    mavlink_finalize_message_buffer_target(&c, system, component, &sender, info.min_len, info.max_len, info.crc_extra,
+                                           0);
+    std::uint8_t c_bytes[MAVLINK_MAX_PACKET_LEN];
+    const std::size_t c_size = mavlink_msg_to_send_buffer(c_bytes, &c);
+    expect(c_size == mav::header_size_v1 + info.min_len + mav::crc_size && c_bytes[0] == mav::magic_v1,
+           "the C library made no MAVLink 1 frame", name);
+
+    const auto frame = mav::FrameView::from(std::as_bytes(std::span(c_bytes, c_size)));
+    expect(frame.has_value() && frame->version() == mav::Version::v1 && mav::crc_ok(*frame, info.crc_extra) &&
+               frame->system_id() == system && frame->component_id() == component && frame->sequence() == sequence &&
+               std::to_underlying(frame->message_id()) == info.id && frame->payload().size() == info.min_len,
+           "C MAVLink 1 frame not accepted or read differently", name);
+    if (!frame) {
+      continue;
+    }
+    const auto decoded = mav::decode<M>(*frame);
+    const std::size_t size = decoded ? mav::encode_v1(*decoded, {system, component}, sequence, ours) : 0;
+    expect(size == c_size && std::memcmp(ours.data(), c_bytes, c_size) == 0,
+           "decode and encode changed the MAVLink 1 frame", name);
+
+    mavlink_message_t parsed{};
+    mavlink_status_t status{};
+    bool complete = false;
+    for (std::size_t k = 0; k < size; ++k) {
+      complete = mavlink_parse_char(MAVLINK_COMM_1, static_cast<std::uint8_t>(ours[k]), &parsed, &status);
+    }
+    std::uint8_t again[MAVLINK_MAX_PACKET_LEN];
+    expect(complete && parsed.magic == mav::magic_v1 && mavlink_msg_to_send_buffer(again, &parsed) == size &&
+               std::memcmp(again, ours.data(), size) == 0,
+           "the C parser did not reproduce our MAVLink 1 frame", name);
+  }
+}
+
 template <std::meta::info Dialect>
 int round_trip_all(Random& r) {
   int count = 0;
   template for (constexpr std::meta::info type : mav::dialect_messages<Dialect>) {
     round_trip<typename[:type:]>(r);
+    round_trip_v1<typename[:type:]>(r);
     ++count;
   }
   return count;
@@ -151,6 +213,7 @@ int main() {
   Random r;
   const int messages = round_trip_all<^^mavlink::minimal>(r) + round_trip_all<^^mavlink::standard>(r) +
                        round_trip_all<^^mavlink::common>(r);
-  std::printf("%d messages, 200 random frames each; %d failures\n", messages, failures);
+  std::printf("%d messages, 200 random frames each, and 200 more as MAVLink 1 for %d of them; %d failures\n", messages,
+              v1_messages, failures);
   return failures != 0;
 }

@@ -190,6 +190,33 @@ void emit(Random& r, int count, mav::SigningLink* signing = nullptr) {
   }
 }
 
+// The same as MAVLink 1 frames, for the messages that MAVLink 1 can carry. The text is that of
+// the message as it is sent: without its extension fields.
+template <std::meta::info Dialect>
+void emit_v1(Random& r, int count) {
+  template for (constexpr std::meta::info type : mav::dialect_messages<Dialect>) {
+    using M = typename[:type:];
+    if constexpr (mav::message_info<M>.id <= 255) {
+      for (int i = 0; i < count; ++i) {
+        M msg = random_message<M>(r);
+        template for (constexpr std::meta::info field : mav::detail::fields(^^M)) {
+          if constexpr (mav::detail::has_annotation<mav::extension_t>(field)) {
+            msg.[:field:] = {};
+          } else if constexpr (mav::detail::has_annotation<mav::target_system_t>(field)) {
+            msg.[:field:] %= 256;
+          }
+        }
+        const mav::Address from{1 + r.below(255), static_cast<std::uint8_t>(r.next())};
+        const std::uint8_t sequence = static_cast<std::uint8_t>(r.next());
+        std::array<std::byte, mav::max_frame_size> frame{};
+        const std::size_t size = mav::encode_v1(msg, from, sequence, frame);
+        std::printf("%s %u %u %u %s\n", hex(std::span(frame).first(size)).c_str(), sequence, from.system,
+                    from.component, text_of(msg).c_str());
+      }
+    }
+  }
+}
+
 // --- decoding frames from the other side -----------------------------------------------
 
 template <std::meta::info Dialect>
@@ -340,6 +367,14 @@ int main(int argc, char** argv) {
     emit<^^mavlink::minimal>(r, count);
     emit<^^mavlink::standard>(r, count);
     emit<^^mavlink::common>(r, count);
+    return 0;
+  }
+  if (argc == 3 && std::strcmp(argv[1], "emit-v1") == 0) {
+    Random r;
+    const int count = std::atoi(argv[2]);
+    emit_v1<^^mavlink::minimal>(r, count);
+    emit_v1<^^mavlink::standard>(r, count);
+    emit_v1<^^mavlink::common>(r, count);
     return 0;
   }
   if (argc == 2 && std::strcmp(argv[1], "echo") == 0) {
