@@ -89,6 +89,25 @@ struct SigningStream {
   std::uint64_t timestamp;
 };
 
+// What a table of senders knows besides the senders.
+struct SigningState {
+  // The newest time any link that uses the table has had: what "a minute ago" is measured
+  // from. One for all of them, and never going back, because a sender is forgotten on the
+  // grounds that its frames are too old to come in again, and that must stay true on
+  // whichever link they are tried next.
+  constexpr std::uint64_t newest() const { return (std::uint64_t{newest_high} << 32) | newest_low; }
+  constexpr void set_newest(std::uint64_t time) {
+    newest_low = static_cast<std::uint32_t>(time);
+    newest_high = static_cast<std::uint16_t>(time >> 32);
+  }
+
+  // A timestamp has 48 bits on the wire. Kept in two parts, so that this is eight bytes that
+  // align like a 32-bit word and a receiver on a 32-bit core has no padding around it.
+  std::uint32_t newest_low = 0;
+  std::uint16_t newest_high = 0;
+  std::uint16_t count = 0;  // places in use
+};
+
 // A new sender is refused if its timestamp is more than this behind ours: one minute.
 inline constexpr std::uint64_t signing_max_lag = 60u * 100'000u;
 
@@ -122,9 +141,9 @@ enum class SignatureStatus : std::uint8_t {
 namespace detail {
 
 // The check behind SigningStreams::verify(), written once for every N. `streams` is the whole
-// table, of which the first `count` places are in use.
+// table, of which the first `state.count` places are in use.
 constexpr SignatureStatus verify_signature(FrameView frame, SigningLink& link, std::span<SigningStream> streams,
-                                           std::size_t& count) {
+                                           SigningState& state) {
   if (!frame.is_signed()) {
     return SignatureStatus::unsigned_frame;
   }
@@ -142,12 +161,16 @@ constexpr SignatureStatus verify_signature(FrameView frame, SigningLink& link, s
 
   const SigningStream seen{frame.system_id(), frame.component_id(), frame.signature_link_id(),
                            frame.signature_timestamp()};
+  if (link.timestamp > state.newest()) {
+    state.set_newest(link.timestamp);
+  }
+  const std::uint64_t now = state.newest();
   SigningStream* stream = nullptr;
   SigningStream* silent = nullptr;  // a sender not heard for over a minute
-  for (SigningStream& known : streams.first(count)) {
+  for (SigningStream& known : streams.first(state.count)) {
     if (known.system == seen.system && known.component == seen.component && known.link_id == seen.link_id) {
       stream = &known;
-    } else if (known.timestamp + signing_max_lag < link.timestamp) {
+    } else if (known.timestamp + signing_max_lag < now) {
       silent = &known;
     }
   }
@@ -156,11 +179,11 @@ constexpr SignatureStatus verify_signature(FrameView frame, SigningLink& link, s
       return SignatureStatus::replayed;
     }
   } else {
-    if (seen.timestamp + signing_max_lag < link.timestamp) {
+    if (seen.timestamp + signing_max_lag < now) {
       return SignatureStatus::too_old;
     }
-    if (count < streams.size()) {
-      stream = &streams[count++];
+    if (state.count < streams.size()) {
+      stream = &streams[state.count++];
     } else if (silent != nullptr) {
       // Its place can be taken: every frame it sent is by now too old for a new sender, so
       // forgetting it does not let any of them in again.
@@ -173,6 +196,9 @@ constexpr SignatureStatus verify_signature(FrameView frame, SigningLink& link, s
   if (seen.timestamp > link.timestamp) {
     link.timestamp = seen.timestamp;
   }
+  if (seen.timestamp > now) {
+    state.set_newest(seen.timestamp);
+  }
   return SignatureStatus::good;
 }
 
@@ -183,8 +209,14 @@ constexpr SignatureStatus verify_signature(FrameView frame, SigningLink& link, s
 ///
 /// When all N places are taken, a new sender takes the place of one that was not heard for
 /// over a minute, if there is one.
+///
+/// "A minute" is measured from the newest timestamp of all the links that were checked
+/// against these streams, not from the timestamp of the link at hand: links that share
+/// their senders are one clock to them.
 template <std::size_t N = 16>
 class SigningStreams {
+  static_assert(N < 65536);
+
  public:
   /// A new sender is refused if its timestamp is more than this behind ours: one minute.
   static constexpr std::uint64_t max_lag = detail::signing_max_lag;
@@ -192,20 +224,20 @@ class SigningStreams {
   /// Checks the signature of `frame` and its timestamp. A frame that is accepted updates the
   /// sender's last timestamp, and moves the link's own timestamp up to it if it is ahead.
   constexpr SignatureStatus verify(FrameView frame, SigningLink& link) {
-    return detail::verify_signature(frame, link, streams_, count_);
+    return detail::verify_signature(frame, link, streams_, state_);
   }
 
   /// The number of senders remembered.
-  constexpr std::size_t size() const { return count_; }
+  constexpr std::size_t size() const { return state_.count; }
 
   /// Forgets all senders. Frames they sent in the last minute can then be replayed.
-  constexpr void clear() { count_ = 0; }
+  constexpr void clear() { state_.count = 0; }
 
  private:
   friend class SigningStreamsRef;
 
   std::array<detail::SigningStream, N> streams_{};
-  std::size_t count_ = 0;
+  detail::SigningState state_;
 };
 
 /// Points to a SigningStreams of any size, for receivers that share one. Empty by default.
@@ -215,19 +247,19 @@ class SigningStreamsRef {
 
   /// Refers to `streams`, which must outlive every use of the reference.
   template <std::size_t N>
-  constexpr SigningStreamsRef(SigningStreams<N>& streams) : streams_(streams.streams_), count_(&streams.count_) {}
+  constexpr SigningStreamsRef(SigningStreams<N>& streams) : streams_(streams.streams_), state_(&streams.state_) {}
 
   /// False for a reference that points to nothing.
-  constexpr explicit operator bool() const { return count_ != nullptr; }
+  constexpr explicit operator bool() const { return state_ != nullptr; }
 
   /// As SigningStreams::verify().
   constexpr SignatureStatus verify(FrameView frame, SigningLink& link) const {
-    return detail::verify_signature(frame, link, streams_, *count_);
+    return detail::verify_signature(frame, link, streams_, *state_);
   }
 
  private:
   std::span<detail::SigningStream> streams_;
-  std::size_t* count_ = nullptr;
+  detail::SigningState* state_ = nullptr;
 };
 
 }  // namespace mav

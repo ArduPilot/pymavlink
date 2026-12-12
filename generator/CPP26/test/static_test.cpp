@@ -548,6 +548,30 @@ constexpr bool receivers_share_senders() {
 }
 static_assert(receivers_share_senders());
 
+// Links that share their senders are one clock to them. A sender whose clock is a minute
+// ahead moves the clock of the link it is heard on; that link then finds the senders of the
+// other link silent and gives one of their places away. The other link must not go by its
+// own clock, still behind, and take the forgotten sender's last frame once more.
+constexpr bool shared_senders_share_the_time() {
+  using enum mav::SignatureStatus;
+  constexpr std::uint64_t now = 100'000'000, minute = 6'000'000;
+  mav::SigningLink radio{test_key(), 1, now - minute - 1000};
+  mav::SigningLink udp{test_key(), 2, now - minute - 1000};
+  mav::SigningStreams<3> streams;
+  mav::SigningLink long_ago{test_key(), 7, now - minute - 1000};
+  mav::SigningLink victim{test_key(), 8, now};
+  mav::SigningLink ahead{test_key(), 9, now + minute + 1000};
+  mav::SigningLink newcomer{test_key(), 10, now + minute + 1000};
+  bool ok = streams.verify(encode_signed(heartbeat, long_ago).frame(), udp) == good;
+  radio.timestamp = udp.timestamp = now;  // set from the clock, as the caller does
+  const Encoded heard = encode_signed(heartbeat, victim);
+  ok = ok && streams.verify(heard.frame(), udp) == good && streams.verify(heard.frame(), udp) == replayed;
+  ok = ok && streams.verify(encode_signed(heartbeat, ahead).frame(), radio) == good && streams.size() == 3;
+  ok = ok && streams.verify(encode_signed(heartbeat, newcomer).frame(), radio) == good;  // in the victim's place
+  return ok && udp.timestamp == now && streams.verify(heard.frame(), udp) == too_old;
+}
+static_assert(shared_senders_share_the_time());
+
 // A signed frame goes through the parser like any other.
 constexpr bool parser_takes_signed_frames() {
   mav::SigningLink sender{test_key(), 3, 1000};
