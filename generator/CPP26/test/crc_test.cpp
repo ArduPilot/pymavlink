@@ -57,6 +57,11 @@ static_assert(check_value() == 0x6f91);
 
 }  // namespace
 
+// The test script says which of the two ways it expects of the options it compiles with.
+#if defined(EXPECT_TABLES)
+static_assert(mav::Crc::uses_tables == EXPECT_TABLES);
+#endif
+
 int main() {
   int failures = 0;
   for (std::size_t start = 0; start < starts; ++start) {
@@ -70,11 +75,7 @@ int main() {
   mav::Crc crc;
   crc.add(digits);
   failures += crc.value() != 0x6f91;
-#if defined(MAV_CRC_NO_TABLES)
-  const char* const kind = "bytewise";
-#else
-  const char* const kind = "eight tables";
-#endif
+  const char* const kind = mav::Crc::uses_tables ? "eight tables" : "bytewise";
   std::printf("crc (%s): lengths 0 to 300 at 8 starts, whole and split; %d failures\n", kind, failures);
   return failures != 0;
 }

@@ -3,9 +3,21 @@
 ///
 /// A single byte is added with the table-free form of the C library. A run of bytes is added
 /// eight at a time with eight tables (4 KiB of constant data), which is four to five times
-/// faster. -DMAV_CRC_NO_TABLES leaves the tables out and adds every byte the first way.
-/// Constant evaluation always uses the first way.
+/// faster; but not where the compiler optimises for size (-Os, -Oz): there the tables would
+/// be a large part of a small program, and every byte is added the first way.
+/// -DMAV_CRC_TABLES asks for the tables whatever the optimisation, -DMAV_CRC_NO_TABLES for
+/// none. A program whose files are built with different optimisation levels should set one
+/// of the two, so that all of them agree. Constant evaluation always uses the first way.
 #pragma once
+
+#if defined(MAV_CRC_TABLES) && defined(MAV_CRC_NO_TABLES)
+#error "MAV_CRC_TABLES and MAV_CRC_NO_TABLES are both defined; choose one."
+#endif
+#if defined(MAV_CRC_TABLES) || (!defined(MAV_CRC_NO_TABLES) && !defined(__OPTIMIZE_SIZE__))
+#define MAV_DETAIL_CRC_TABLES 1
+#else
+#define MAV_DETAIL_CRC_TABLES 0
+#endif
 
 #include <array>
 #include <bit>
@@ -21,6 +33,9 @@ namespace mav {
 /// then the CRC_EXTRA of the message.
 class Crc {
  public:
+  /// True if this build adds runs of bytes with the tables.
+  static constexpr bool uses_tables = MAV_DETAIL_CRC_TABLES;
+
   /// Adds one byte.
   constexpr void add(std::uint8_t byte) {
     std::uint8_t tmp = byte ^ static_cast<std::uint8_t>(value_ & 0xff);
@@ -30,7 +45,7 @@ class Crc {
 
   /// Adds a run of bytes.
   constexpr void add(std::span<const std::byte> bytes) {
-#if !defined(MAV_CRC_NO_TABLES)
+#if MAV_DETAIL_CRC_TABLES
     if !consteval {
       bytes = add_by_eight(bytes);
     }
@@ -44,7 +59,7 @@ class Crc {
   constexpr std::uint16_t value() const { return value_; }
 
  private:
-#if !defined(MAV_CRC_NO_TABLES)
+#if MAV_DETAIL_CRC_TABLES
   // tables[k][b] is the CRC register after byte b and then k zero bytes went through an
   // all-zero register. The CRC is linear, so eight bytes can be looked up independently and
   // combined with XOR.
@@ -87,3 +102,5 @@ class Crc {
 };
 
 }  // namespace mav
+
+#undef MAV_DETAIL_CRC_TABLES

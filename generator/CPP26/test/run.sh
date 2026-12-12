@@ -39,8 +39,13 @@ for t in interop_c parser_c; do
 done
 
 # The CRC: the code that runs against the code the compiler evaluates.
-$cxx $flags -O2 -fconstexpr-ops-limit=1000000000 "$here/test/crc_test.cpp" -o "$build/crc_test"
-"$build/crc_test"
+# The CRC with its tables, which is the default, and without, which is the default at -Os;
+# either can be asked for.
+for options in "-O2 -DEXPECT_TABLES=1" "-Os -DEXPECT_TABLES=0" "-Os -DMAV_CRC_TABLES -DEXPECT_TABLES=1" \
+               "-O2 -DMAV_CRC_NO_TABLES -DEXPECT_TABLES=0"; do
+  $cxx $flags $options -fconstexpr-ops-limit=1000000000 "$here/test/crc_test.cpp" -o "$build/crc_test"
+  "$build/crc_test"
+done
 
 # SHA-256: the code that runs against the code the compiler evaluates. Built once as plain
 # code and, if this CPU has the SHA instructions, once more using them.

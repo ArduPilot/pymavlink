@@ -247,8 +247,10 @@ the generator has a short list of field names (`secret_key`, `key`, `passkey`, `
 `pin`, `puk` and the like) and marks them `[[=mav::secret]]`; the writers put `"<secret>"`
 in their place unless `TextOptions::secrets` is set.
 
-**Speed where it is free.** The CRC is computed eight bytes at a time with tables (4 KiB of
-constant data; `-DMAV_CRC_NO_TABLES` removes them). SHA-256 uses the x86 SHA or ARMv8 SHA2
+**Speed where it is free.** The CRC is computed eight bytes at a time with tables, 4 KiB of
+constant data. A build that optimises for size (`-Os`) does without them and adds byte by
+byte, as the C library does: on a microcontroller the tables would be a third of the code.
+`-DMAV_CRC_TABLES` and `-DMAV_CRC_NO_TABLES` choose whatever the optimisation. SHA-256 uses the x86 SHA or ARMv8 SHA2
 instructions when the build enables them (`-msha -msse4.1`, `+sha2`); there is no run-time
 detection, and `-DMAV_SHA256_PORTABLE` keeps them out.
 
