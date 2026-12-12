@@ -40,6 +40,25 @@
         <description>A.</description>
       </entry>
     </enum>
+    <enum name="WORDY_MODE">
+      <deprecated since="2023-01" replaced_by="ääääääääääääääääääääääääääääääääääääääää">Marked with more text than the library keeps.</deprecated>
+      <description>An enum that names more as its replacement than the library keeps, in letters of two bytes each.</description>
+      <entry value="0" name="WORDY_MODE_A">
+        <description>A.</description>
+      </entry>
+    </enum>
+    <enum name="LONE_NAME">
+      <description>An enum with entries that have no more words than its own name.</description>
+      <entry value="0" name="LONE_NAME">
+        <description>Named like its enum.</description>
+      </entry>
+      <entry value="1" name="LONE">
+        <description>Named like the first word of its enum.</description>
+      </entry>
+      <entry value="2" name="LONE_NAME_TWO">
+        <description>Named as usual.</description>
+      </entry>
+    </enum>
   </enums>
   <messages>
     <message id="50001" name="OLD_THING">

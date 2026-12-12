@@ -83,7 +83,24 @@ def cxx_string(text):
     return '"%s"' % text.replace('\\', '\\\\').replace('"', '\\"')
 
 
-REPLACED_BY_SIZE = 64   # of mav::deprecated::replaced_by and mav::superseded::replaced_by, with the final zero
+# Of the members of mav::deprecated and mav::superseded, with the final zero.
+SINCE_SIZE = 8
+REPLACED_BY_SIZE = 64
+
+
+def cut_to(text, size):
+    '''text cut to what fits into an array of `size` chars with its final zero. The array
+    holds UTF-8, in which a character may take several chars; none is cut in the middle.'''
+    return text.encode('utf-8')[:size - 1].decode('utf-8', errors='ignore')
+
+
+def entry_name(e, entry):
+    '''the name of an entry in the generated enum: without the words it starts with that the
+    name of its enum starts with too'''
+    words = entry.name.split('_')
+    if e.name.split('_')[:len(words)] == words:
+        return entry.name   # nothing would be left of it
+    return enum_remove_prefix(e.name, entry.name)
 
 
 def marks(deprecated, superseded, wip, annotations=(), indent=''):
@@ -99,8 +116,8 @@ def marks(deprecated, superseded, wip, annotations=(), indent=''):
         since = ' '.join(mark.since.split())
         replaced_by = ' '.join((mark.replaced_by or '').split())
         macros.append('%s(%s)' % (macro, cxx_string(words[0] % since + (words[1] % replaced_by if replaced_by else ''))))
-        annotations.append('=mav::%s{%s, %s}' % (annotation, cxx_string(since),
-                                                 cxx_string(replaced_by[:REPLACED_BY_SIZE - 1])))
+        annotations.append('=mav::%s{%s, %s}' % (annotation, cxx_string(cut_to(since, SINCE_SIZE)),
+                                                 cxx_string(cut_to(replaced_by, REPLACED_BY_SIZE))))
     if wip:
         macros.append('MAV_WIP')
         annotations.append('=mav::wip')
@@ -417,7 +434,7 @@ def enum_vars(e, enum_types):
         # An empty line between documented entries, not before the first.
         'entries': [{
             'gap': '\n' if index else '',
-            'name': enum_remove_prefix(e.name, entry.name),
+            'name': entry_name(e, entry),
             # After the name here, so the space goes in front.
             'marks': (' ' + marks(*entry_marks(e, entry), indent='  ')).rstrip(),
             'value': entry.value,

@@ -298,7 +298,7 @@ definitions as the further ones.
 | `fuzz.cpp` | streams of both forms of frame built from arbitrary bytes: the frames found do not depend on how the stream is cut, every byte is accounted for, every message decodes, encodes back and writes as clean text |
 | `all_dialects_test.cpp` | all dialects of `all.xml` compile together |
 | `same_name_test.cpp`, `same_name.xml` | a message and an enum with one name |
-| `marks_test.cpp`, `marks.xml` | deprecated, superseded and work in progress: the marks are read; no warning by default, and with `MAV_WARN_...` one for each marked thing the program names |
+| `marks_test.cpp`, `marks.xml` | deprecated, superseded and work in progress: the marks are read; no warning by default, and with `MAV_WARN_...` one for each marked thing the program names; a replacement named at more length than is kept; entries named like their enum |
 | `router_test.cpp` | the router's table against a model; prints a throughput figure |
 | `no_signing_test.cpp` | built with `MAV_NO_SIGNING`: encoding and parsing work, the hash is not in the program, code that signs does not compile |
 | `crc_test.cpp`, `sha256_test.cpp` | the code that runs against the code the compiler evaluates and against known values |

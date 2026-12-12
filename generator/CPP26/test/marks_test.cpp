@@ -9,6 +9,7 @@
 #include <meta>
 #include <span>
 #include <string_view>
+#include <utility>
 
 #include "mav/codec.hpp"
 #include "mav/entry.hpp"
@@ -67,6 +68,16 @@ static_assert(is(of_entry("NEW_MODE", "OLD"), true, false, false, "2021-06", "NE
 static_assert(is(of_entry("NEW_MODE", "BETTER_ELSEWHERE"), false, true, false, "2022-03", ""));
 static_assert(is(of_entry("NEW_MODE", "DRAFT"), false, false, true));
 static_assert(is(of_entry("DRAFT_MODE", "A"), false, false, true));
+
+// The text of a mark is cut to what the library keeps, and no character in the middle: of
+// letters that take two bytes each, 31 fit into 63 bytes.
+static_assert(of_enum("WORDY_MODE").since == "2023-01" && of_enum("WORDY_MODE").replaced_by.size() == 62 &&
+              of_enum("WORDY_MODE").replaced_by.ends_with("\u00e4"));
+
+// An entry loses the words that its enum's name starts with, unless nothing would be left.
+static_assert(std::to_underlying(mavlink::marks::LONE_NAME::LONE_NAME) == 0 &&
+              std::to_underlying(mavlink::marks::LONE_NAME::LONE) == 1 &&
+              std::to_underlying(mavlink::marks::LONE_NAME::TWO) == 2);
 
 // A marked message is a message like any other: each of the dialect is put into a frame from
 // its table entry and decoded by the library, which then has a variable of its type.
