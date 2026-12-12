@@ -178,6 +178,31 @@ constexpr bool small_buffer_is_refused() {
 }
 static_assert(small_buffer_is_refused());
 
+// The buffer must hold the frame at its longest, signature included; nothing is written
+// beyond it. (Here a write beyond the buffer would not compile.)
+constexpr bool exact_buffers() {
+  std::array<std::byte, 10 + 9 + 2 + 13> out{};
+  mav::SigningLink link{{}, 3, 1000};
+  const std::span<std::byte> all(out);
+  return mav::encode(heartbeat, {1, 1}, 0, all.first(10 + 9 + 2)) == 21 &&
+         mav::encode(heartbeat, {1, 1}, 0, all.first(20)) == 0 &&
+         mav::encode(heartbeat, {1, 1}, 0, all.first(33), &link) == 0 && link.timestamp == 1000 &&
+         mav::encode(heartbeat, {1, 1}, 0, all, &link) == 34 && link.timestamp == 1001;
+}
+static_assert(exact_buffers());
+
+// A payload that was cut by one byte: the byte that follows it in the frame is the checksum,
+// and the field reads as zero all the same.
+constexpr bool cut_by_one_byte() {
+  HEARTBEAT sent = heartbeat;
+  sent.mavlink_version = 0;  // the last byte on the wire
+  const Encoded e = encode(sent);
+  const auto back = mav::decode<HEARTBEAT>(e.frame());
+  return e.frame().payload_size() == 8 && e.bytes[10 + 8] != std::byte{0} && back && back->mavlink_version == 0 &&
+         mav::check::equal(*back, sent);
+}
+static_assert(cut_by_one_byte());
+
 // Entry tables. A dialect's own messages are found by reflecting over its namespace;
 // entries() of a generated dialect adds those of the dialects it includes.
 static_assert(mav::dialect_entries<^^mavlink::minimal>.size() == 1 &&
@@ -1147,6 +1172,15 @@ static_assert(mav::target_of(encode_v1(rate_param()).frame(), table.find(mav::id
 // Extension fields are not sent, and read as zero. STATUSTEXT has 51 bytes without them.
 static_assert(mav::message_info<STATUSTEXT>.min_len == 51 && mav::message_info<STATUSTEXT>.max_len == 54);
 static_assert(encode_v1(status_text()).size == 6 + 51 + 2);
+// The buffer must hold the message with its extensions all the same: they are written
+// there before the frame is cut. (A write beyond the buffer would not compile.)
+constexpr bool v1_needs_room_for_extensions() {
+  std::array<std::byte, 6 + 54 + 2> out{};
+  return mav::encode_v1(status_text(), {1, 1}, 0, std::span(out).first(6 + 51 + 2)) == 0 &&
+         mav::encode_v1(status_text(), {1, 1}, 0, std::span(out).first(61)) == 0 &&
+         mav::encode_v1(status_text(), {1, 1}, 0, out) == 6 + 51 + 2;
+}
+static_assert(v1_needs_room_for_extensions());
 constexpr bool extensions_are_left_out() {
   const auto back = mav::decode<STATUSTEXT>(encode_v1(status_text()).frame());
   STATUSTEXT expected = status_text();
