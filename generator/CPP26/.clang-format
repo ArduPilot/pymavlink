@@ -1,0 +1,4 @@
+# The style of the C++26 library and of the headers its generator writes.
+BasedOnStyle: Google
+Standard: Latest
+ColumnLimit: 120
