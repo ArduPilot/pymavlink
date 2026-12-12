@@ -458,6 +458,28 @@ constexpr bool receiver_checks_signatures() {
   return ok && last == not_checked;
 }
 static_assert(receiver_checks_signatures());
+
+// A timestamp has 48 bits and all of them count, the highest too.
+constexpr bool signing_uses_all_48_bits() {
+  using enum mav::SignatureStatus;
+  constexpr std::uint64_t late = 0xa1b2'c3d4'e5f6, top_byte = std::uint64_t{1} << 40;
+  mav::SigningLink sender{test_key(), 3, late};
+  mav::SigningLink receiver{test_key(), 0, late};
+  mav::SigningStreams<2> streams;
+  const Encoded first = encode_signed(heartbeat, sender);
+  bool ok = first.frame().signature_timestamp() == late && streams.verify(first.frame(), receiver) == good;
+  ok = ok && streams.verify(first.frame(), receiver) == replayed && receiver.timestamp == late;
+  // Senders that differ from that in the highest byte only: one behind, one ahead.
+  mav::SigningLink behind{test_key(), 4, late - top_byte};
+  ok = ok && streams.verify(encode_signed(heartbeat, behind).frame(), receiver) == too_old;
+  sender.timestamp = late - top_byte;
+  ok = ok && streams.verify(encode_signed(heartbeat, sender).frame(), receiver) == replayed;
+  sender.timestamp = late + top_byte;
+  ok = ok && streams.verify(encode_signed(heartbeat, sender).frame(), receiver) == good;
+  return ok && receiver.timestamp == late + top_byte;
+}
+static_assert(signing_uses_all_48_bits());
+
 // A link's clock that has run past the largest time a frame can carry sends timestamps that
 // start again from zero, as those of the C library do. What it then accepts must not start
 // again with them: to the senders it knows of, time has stopped at the largest.
@@ -474,6 +496,41 @@ constexpr bool signing_clock_stops_at_its_limit() {
 }
 static_assert(signing_clock_stops_at_its_limit());
 
+// A view is given only of bytes that are one frame by their framing: the start byte, flags
+// that say how long the header and the end are, and exactly as many bytes as that makes.
+constexpr bool only_a_frame_is_viewed() {
+  const Encoded good = encode(heartbeat);
+  const auto viewed = [](const Encoded& e, std::size_t size) {
+    return mav::FrameView::from(std::span<const std::byte>(e.bytes).first(size)).has_value();
+  };
+  bool ok = viewed(good, good.size) && !viewed(good, good.size - 1) && !viewed(good, good.size + 1);
+  ok = ok && !viewed(good, 0) && !viewed(good, 2);
+  Encoded other = good;
+  other.bytes[0] = std::byte{0x55};  // not a start byte
+  ok = ok && !viewed(other, good.size);
+  other = good;
+  other.bytes[2] = std::byte{0x80};  // a flag this library does not know: the size cannot be told
+  ok = ok && !viewed(other, good.size);
+  other = good;
+  other.bytes[2] = std::byte{mav::iflag_signed};  // signed, so 13 bytes longer than this
+  return ok && !viewed(other, good.size) && viewed(other, good.size + mav::signature_size);
+}
+static_assert(only_a_frame_is_viewed());
+
+// Tables of two dialects become one. A message that both have is kept once; two different
+// messages with one ID cannot be told apart on a link, and a program with both does not
+// compile, which run.sh tries with TWO_MESSAGES_WITH_ONE_ID.
+constexpr std::array<mav::Entry, 2> one_dialect{{{mav::MessageId{7}, 50, 9, 9}, {mav::MessageId{300}, 60, 4, 6}}};
+#ifdef TWO_MESSAGES_WITH_ONE_ID
+constexpr std::uint8_t other_crc_extra = 61;
+#else
+constexpr std::uint8_t other_crc_extra = 60;
+#endif
+constexpr std::array<mav::Entry, 2> other_dialect{
+    {{mav::MessageId{2}, 70, 1, 1}, {mav::MessageId{300}, other_crc_extra, 4, 6}}};
+constexpr std::span<const mav::Entry> both_dialects = mav::merge_entries({one_dialect, other_dialect});
+static_assert(both_dialects.size() == 3 && both_dialects[0].id == mav::MessageId{2} &&
+              both_dialects[1].id == mav::MessageId{7} && both_dialects[2].id == mav::MessageId{300});
 
 // A frame written into the payload of another message. If the table does not know the outer
 // message, the parser cannot check it, and must still not find the inner frame while it is
@@ -989,6 +1046,17 @@ constexpr HEARTBEAT heartbeat_with_mode(std::uint8_t mode) {
   return beat;
 }
 static_assert(json_of(heartbeat_with_mode(0)).view().contains(R"("base_mode":[],)"));
+constexpr AUTOPILOT_VERSION version_with_capabilities(std::uint64_t capabilities) {
+  AUTOPILOT_VERSION version{};
+  version.capabilities = MAV_PROTOCOL_CAPABILITY{capabilities};  // its highest bits have no name
+  return version;
+}
+static_assert(json_of<AUTOPILOT_VERSION, 1024>(version_with_capabilities(0xa000'0000'0000'0003))
+                  .view()
+                  .contains(R"("capabilities":["MISSION_FLOAT","PARAM_FLOAT",11529215046068469760],)"));
+static_assert(json_of<AUTOPILOT_VERSION, 1024>(version_with_capabilities(0x8000'0000'0000'0000))
+                  .view()
+                  .contains(R"("capabilities":[9223372036854775808],)"));
 static_assert(mav::enumerator_name(MAV_TYPE::QUADROTOR) == "QUADROTOR" && mav::enumerator_name(MAV_TYPE{250}).empty());
 static_assert(mav::message_name<ATTITUDE_QUATERNION> == "ATTITUDE_QUATERNION");
 
@@ -1152,7 +1220,15 @@ constexpr bool raw_payload_is_kept() {
   e.size = mav::encode_raw(mav::MessageId{3}, 77, {}, {1, 1}, 7, e.bytes);
   ok = ok && e.frame().payload_size() == 1 && mav::crc_ok(e.frame(), 77);
   std::array<std::byte, 300> too_long{};
-  return ok && mav::encode_raw(mav::entry_of<HEARTBEAT>, too_long, {1, 1}, 7, e.bytes) == 0;
+  ok = ok && mav::encode_raw(mav::entry_of<HEARTBEAT>, too_long, {1, 1}, 7, e.bytes) == 0;
+  // 255 bytes are the most a frame carries, however much room there is for it.
+  std::array<std::byte, 400> room{};
+  std::array<std::byte, 256> filled{};
+  filled.fill(std::byte{1});
+  const std::span<const std::byte> most = std::span(filled).first(255);
+  const std::size_t size = mav::encode_raw(mav::MessageId{3}, 77, most, {1, 1}, 7, room);
+  return ok && size == 10 + 255 + 2 && mav::FrameView::from(std::span<const std::byte>(room).first(size)).has_value() &&
+         mav::encode_raw(mav::MessageId{3}, 77, filled, {1, 1}, 7, room) == 0;
 }
 static_assert(raw_payload_is_kept());
 
@@ -1202,7 +1278,14 @@ constexpr bool sequence_numbers_are_followed() {
   ok = ok && tracker.senders()[0].stats.received == 7 && tracker.senders()[0].stats.lost == 4 &&
        tracker.senders()[1].source == b && tracker.senders()[1].stats.received == 2 && tracker.senders()[1].last == 8;
   // Straight from a frame: this one has sequence 7, which is behind the 8 of its sender.
-  return ok && tracker.note(encode(heartbeat, b).frame()) == 0 && tracker.total().out_of_order == 3;
+  ok = ok && tracker.note(encode(heartbeat, b).frame()) == 0 && tracker.total().out_of_order == 3;
+
+  // Half of the numbers are ahead of the last one and half are behind it: 128 ahead is the
+  // farthest, with 127 frames lost between; one more is 127 behind.
+  mav::SequenceTracker<1> edge;
+  edge.note(a, 10);
+  ok = ok && edge.note(a, 139) == 0 && edge.total().out_of_order == 1 && edge.senders()[0].last == 10;
+  return ok && edge.note(a, 138) == 127 && edge.total().lost == 127 && edge.total().out_of_order == 1;
 }
 static_assert(sequence_numbers_are_followed());
 

@@ -40,6 +40,12 @@ PYTHONPATH="$build/src" python3 "$here/test/generator_checks.py" "$xml" "$@"
 
 # Compile-time tests: passing means it compiles. Built as the firmware would build it.
 $cxx $flags -fno-exceptions -fno-rtti -c "$here/test/static_test.cpp" -o "$build/static_test.o"
+# And one thing that must not compile, for the reason that it names.
+if ! $cxx $flags -fno-exceptions -fno-rtti -fsyntax-only -DTWO_MESSAGES_WITH_ONE_ID "$here/test/static_test.cpp" 2>&1 |
+    grep -q two_messages_share_an_id_but_differ; then
+  echo "FAILED: two different messages with one ID are taken into one table"
+  exit 1
+fi
 echo "static tests: ok"
 
 # Comparison with the C library.

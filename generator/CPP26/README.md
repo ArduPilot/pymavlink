@@ -289,7 +289,7 @@ definitions as the further ones.
 
 | Test | What it shows |
 | --- | --- |
-| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, sequence numbers, MAVLink 1, text, annotations against reflection |
+| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, sequence numbers, MAVLink 1, text, annotations against reflection; with a switch, two different messages with one ID, which must not compile |
 | `interop_c.cpp` | random messages against the generated C library: same bytes as MAVLink 2 and as MAVLink 1, each side parses the other; signed frames; parameter union |
 | `parser_c.cpp` | random noisy streams of MAVLink 2 and MAVLink 1 frames: every undamaged frame is found unless something that is passed over whole covers it, compared with a reference scan and the C parser; clean streams: no frame is found inside the payload of an unknown message |
 | `generator_checks.py` | every array field whose name hints at a secret is marked `mav::secret` or was reviewed; dialect names that cannot be namespaces are refused |

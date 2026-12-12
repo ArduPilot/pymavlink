@@ -53,7 +53,9 @@ using Bytes = std::vector<std::byte>;
 
 constexpr mav::Table table{mavlink::common::entries()};
 constexpr mav::LinkMask all_links = 0xff;
-constexpr std::uint64_t receiver_time = 50'000'000'000;  // some day in 2030, in 10 microsecond units
+// In units of 10 microseconds since 2015: some day in 2030. All six bytes of a timestamp are
+// in use by then.
+constexpr std::uint64_t receiver_time = 48'630'000'000'000;
 constexpr std::size_t longest_stream = 4096;
 
 constexpr mav::SigningKey key = [] {
