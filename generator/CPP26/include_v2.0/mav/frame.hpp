@@ -1,8 +1,14 @@
 /// @file
-/// A MAVLink 2 frame as its wire bytes, and the header layout.
+/// A frame as its wire bytes, and the header layout.
 ///
-/// Layout (the bracketed parts depend on the incompat flags):
+/// MAVLink 2 (the bracketed parts depend on the incompat flags):
 ///   magic len incompat compat seq sysid[+3] compid msgid*3 [target sysid*4] payload crc*2 [signature*13]
+///
+/// MAVLink 1, the older form that some radios and old programs still speak:
+///   magic len seq sysid compid msgid payload crc*2
+///
+/// MAVLink 1 has one byte for the message ID and for each system ID, no flags and no
+/// signature, and its payload is not cut: it is the message without its extension fields.
 #pragma once
 
 #include <cstddef>
@@ -16,9 +22,11 @@ namespace mav {
 
 /// The start byte of a MAVLink 2 frame.
 inline constexpr std::uint8_t magic_v2 = 0xfd;
-/// The start byte of a MAVLink 1 frame. The library does not read such frames; it only knows
-/// that one may follow a MAVLink 2 frame on a link that carries both.
+/// The start byte of a MAVLink 1 frame.
 inline constexpr std::uint8_t magic_v1 = 0xfe;
+
+/// The two forms of a frame.
+enum class Version : std::uint8_t { v1 = 1, v2 = 2 };
 
 /// @name Incompatibility flags
 /// A receiver must drop a frame that has a flag it does not know.
@@ -34,27 +42,33 @@ inline constexpr std::uint8_t iflag_known = 0x07;     ///< All flags this librar
 inline constexpr std::size_t crc_size = 2;            ///< The checksum after the payload.
 inline constexpr std::size_t signature_size = 13;     ///< Link ID, 48-bit timestamp, 48-bit hash.
 inline constexpr std::size_t max_header_size = 17;    ///< With both wide system IDs; 10 without.
+inline constexpr std::size_t header_size_v1 = 6;      ///< The header of a MAVLink 1 frame.
 inline constexpr std::size_t max_payload_size = 255;  ///< The length is one byte.
 /// The largest frame there can be: 287 bytes. A buffer of this size holds any frame.
 inline constexpr std::size_t max_frame_size = max_header_size + max_payload_size + crc_size + signature_size;
 /// @}
 
-/// Byte offsets of the header parts that move with the incompat flags.
+/// Byte offsets of the header parts that move with the version and the incompat flags.
 struct HeaderLayout {
+  std::uint8_t sequence;    ///< Frame counter.
+  std::uint8_t system;      ///< Source system ID, 1 or 4 bytes.
   std::uint8_t component;   ///< Source component ID.
-  std::uint8_t message_id;  ///< Message ID, 3 bytes.
+  std::uint8_t message_id;  ///< Message ID, 3 bytes, or 1 in MAVLink 1.
   std::uint8_t target;      ///< Target system ID, 4 bytes; meaningful only with iflag_target32.
   std::uint8_t payload;     ///< First payload byte; equals the header size.
 };
 
-/// The header layout that goes with these incompat flags.
+/// The header layout of a MAVLink 2 frame with these incompat flags.
 constexpr HeaderLayout header_layout(std::uint8_t incompat_flags) {
   const std::uint8_t component = (incompat_flags & iflag_sysid32) ? 9 : 6;
   const std::uint8_t message_id = component + 1;
   const std::uint8_t target = message_id + 3;
   const std::uint8_t payload = (incompat_flags & iflag_target32) ? target + 4 : target;
-  return {component, message_id, target, payload};
+  return {4, 5, component, message_id, target, payload};
 }
+
+/// The header layout of a MAVLink 1 frame.
+inline constexpr HeaderLayout header_layout_v1{2, 3, 4, 5, 6, 6};
 
 namespace detail {
 
@@ -86,7 +100,11 @@ class FrameView {
   /// Checks the framing only: magic, known flags and that the size fits the header.
   /// The CRC and the signature are checked separately.
   static constexpr std::optional<FrameView> from(std::span<const std::byte> bytes) {
-    if (bytes.size() < 3 || static_cast<std::uint8_t>(bytes[0]) != magic_v2) {
+    if (bytes.size() < 3) {
+      return std::nullopt;
+    }
+    const std::uint8_t magic = static_cast<std::uint8_t>(bytes[0]);
+    if (magic != magic_v2 && magic != magic_v1) {
       return std::nullopt;
     }
     const FrameView frame{bytes};
@@ -99,24 +117,29 @@ class FrameView {
   /// The whole frame, from the start byte to the end of the CRC or signature.
   constexpr std::span<const std::byte> bytes() const { return bytes_; }
 
-  /// The number of payload bytes sent, after trailing zeros were cut.
+  /// Which form the frame has.
+  constexpr Version version() const { return byte(0) == magic_v1 ? Version::v1 : Version::v2; }
+
+  /// The number of payload bytes sent: in MAVLink 2 after trailing zeros were cut.
   constexpr std::uint8_t payload_size() const { return byte(1); }
-  /// The iflag_... bits: what the header and the frame's end look like.
-  constexpr std::uint8_t incompat_flags() const { return byte(2); }
+  /// The iflag_... bits: what the header and the frame's end look like. None in MAVLink 1.
+  constexpr std::uint8_t incompat_flags() const { return version() == Version::v1 ? 0 : byte(2); }
 
   /// Flags a receiver may ignore. None are defined.
-  constexpr std::uint8_t compat_flags() const { return byte(3); }
+  constexpr std::uint8_t compat_flags() const { return version() == Version::v1 ? 0 : byte(3); }
   /// The sender's frame counter; a gap means frames were lost.
-  constexpr std::uint8_t sequence() const { return byte(4); }
+  constexpr std::uint8_t sequence() const { return byte(layout().sequence); }
 
   /// The system that sent the frame, 8 or 32 bits wide on the wire.
   constexpr SystemId system_id() const {
-    return detail::load_le(&bytes_[5], (incompat_flags() & iflag_sysid32) ? 4 : 1);
+    return detail::load_le(&bytes_[layout().system], (incompat_flags() & iflag_sysid32) ? 4 : 1);
   }
   /// The component that sent the frame.
   constexpr ComponentId component_id() const { return byte(layout().component); }
   /// Which message the payload is; compare with mav::id_of<M>.
-  constexpr MessageId message_id() const { return MessageId{detail::load_le(&bytes_[layout().message_id], 3)}; }
+  constexpr MessageId message_id() const {
+    return MessageId{detail::load_le(&bytes_[layout().message_id], version() == Version::v1 ? 1 : 3)};
+  }
 
   /// The target system from the extended header, if the frame has one.
   constexpr std::optional<SystemId> header_target() const {
@@ -159,7 +182,7 @@ class FrameView {
   constexpr explicit FrameView(std::span<const std::byte> bytes) : bytes_(bytes) {}
 
   constexpr std::uint8_t byte(std::size_t at) const { return static_cast<std::uint8_t>(bytes_[at]); }
-  constexpr HeaderLayout layout() const { return header_layout(incompat_flags()); }
+  constexpr HeaderLayout layout() const { return version() == Version::v1 ? header_layout_v1 : header_layout(byte(2)); }
 
   constexpr std::size_t expected_size() const {
     return layout().payload + payload_size() + crc_size + (is_signed() ? signature_size : 0);

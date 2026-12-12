@@ -1104,6 +1104,266 @@ constexpr bool crc_errors_are_counted(bool deliver) {
 }
 static_assert(crc_errors_are_counted(false) && crc_errors_are_counted(true));
 
+// MAVLink 1. The bytes are those pymavlink and the C library produce for the same values.
+template <class M>
+constexpr Encoded encode_v1(const M& msg, mav::Address from = {1, 1}) {
+  Encoded e;
+  e.size = mav::encode_v1(msg, from, 7, e.bytes);
+  return e;
+}
+template <class M, std::size_t N>
+constexpr bool encodes_v1_to(const M& msg, const std::array<unsigned char, N>& expected) {
+  const Encoded e = encode_v1(msg);
+  return e.size == N && std::ranges::equal(std::span<const std::byte>(e.bytes).first(N), expected, {}, {},
+                                           [](unsigned char c) { return static_cast<std::byte>(c); });
+}
+static_assert(encodes_v1_to(heartbeat,
+                            std::to_array<unsigned char>({0xfe, 0x09, 0x07, 0x01, 0x01, 0x00, 0x04, 0x03, 0x02, 0x01,
+                                                          0x02, 0x0c, 0x80, 0x04, 0x03, 0xe4, 0xd1})));
+constexpr PARAM_SET rate_param() {
+  PARAM_SET msg{.target_system = 255, .target_component = 1, .param_value = 1.5f, .param_type = MAV_PARAM_TYPE::REAL32};
+  msg.param_id.set("RATE");
+  return msg;
+}
+static_assert(encodes_v1_to(rate_param(), std::to_array<unsigned char>({0xfe, 0x17, 0x07, 0x01, 0x01, 0x17, 0x00, 0x00,
+                                                                        0xc0, 0x3f, 0xff, 0x01, 0x52, 0x41, 0x54, 0x45,
+                                                                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                                                        0x00, 0x00, 0x00, 0x00, 0x09, 0xc5, 0xeb})));
+
+// The header of a MAVLink 1 frame, and no trimming: trailing zeros are sent.
+static_assert(encode_v1(heartbeat).frame().version() == mav::Version::v1);
+static_assert(encode(heartbeat).frame().version() == mav::Version::v2);
+static_assert(encode_v1(heartbeat).frame().sequence() == 7 && encode_v1(heartbeat).frame().incompat_flags() == 0);
+static_assert(mav::source_of(encode_v1(heartbeat, {200, 9}).frame()) == mav::Address{200, 9});
+static_assert(encode_v1(heartbeat).frame().message_id() == mav::id_of<HEARTBEAT>);
+static_assert(!encode_v1(heartbeat).frame().is_signed() && !encode_v1(heartbeat).frame().header_target());
+static_assert(encode_v1(HEARTBEAT{}).size == 6 + 9 + 2);
+static_assert(mav::crc_ok(encode_v1(heartbeat).frame(), mav::message_info<HEARTBEAT>.crc_extra));
+static_assert(mav::check::equal(*mav::decode<HEARTBEAT>(encode_v1(heartbeat).frame()), heartbeat));
+static_assert(mav::target_of(encode_v1(rate_param()).frame(), table.find(mav::id_of<PARAM_SET>)) ==
+              mav::Address{255, 1});
+
+// Extension fields are not sent, and read as zero. STATUSTEXT has 51 bytes without them.
+static_assert(mav::message_info<STATUSTEXT>.min_len == 51 && mav::message_info<STATUSTEXT>.max_len == 54);
+static_assert(encode_v1(status_text()).size == 6 + 51 + 2);
+constexpr bool extensions_are_left_out() {
+  const auto back = mav::decode<STATUSTEXT>(encode_v1(status_text()).frame());
+  STATUSTEXT expected = status_text();
+  expected.id = 0;
+  expected.chunk_seq = 0;
+  return back && back->text.view() == "hello" && mav::check::equal(*back, expected);
+}
+static_assert(extensions_are_left_out());
+// A sender that puts them into a MAVLink 1 frame all the same, as pymavlink does, is understood.
+constexpr bool extensions_in_v1_are_read() {
+  const Encoded full = encode(STATUSTEXT{.severity = MAV_SEVERITY::WARNING, .id = 0x1234, .chunk_seq = 5});
+  Encoded e;
+  e.size = mav::encode_raw_v1(mav::id_of<STATUSTEXT>, mav::message_info<STATUSTEXT>.crc_extra, full.frame().payload(),
+                              {1, 1}, 7, e.bytes);
+  const auto back = mav::decode<STATUSTEXT>(e.frame());
+  return e.size == 6 + 54 + 2 && mav::crc_ok(e.frame(), mav::message_info<STATUSTEXT>.crc_extra) && back &&
+         back->id == 0x1234 && back->chunk_seq == 5;
+}
+static_assert(extensions_in_v1_are_read());
+// TIMESYNC has its target in extension fields: in MAVLink 1 it has none.
+static_assert(encode_v1(TIMESYNC{.tc1 = 1, .ts1 = 2, .target_system = 5, .target_component = 6}).size == 6 + 16 + 2);
+
+// What MAVLink 1 cannot say is refused: nothing is cut to fit.
+static_assert(encode_v1(heartbeat, {256, 1}).size == 0);
+static_assert(encode_v1(PARAM_SET{.target_system = 256}).size == 0);
+static_assert(encode_v1(TIMESYNC{.target_system = 100000}).size == 0);
+constexpr bool wide_ids_do_not_fit_v1() {
+  using Wide = CAMERA_INFORMATION;
+  std::array<std::byte, mav::max_frame_size> out{};
+  return mav::message_info<Wide>.id > 255 && mav::encode_v1(Wide{}, {1, 1}, 0, out) == 0 &&
+         mav::encode(Wide{}, {1, 1}, 0, out) != 0;
+}
+static_assert(wide_ids_do_not_fit_v1());
+
+// A link that speaks MAVLink 1: the Sender makes such frames, counts them alike, and uses up
+// no sequence number for what it cannot send. Switched over, it goes on with MAVLink 2.
+constexpr bool sender_speaks_v1() {
+  mav::Sender link{{1, 1}, nullptr, mav::Version::v1};
+  std::array<std::byte, mav::max_frame_size> out{};
+  std::size_t size = link.encode(heartbeat, out);
+  auto frame = *mav::FrameView::from(std::span<const std::byte>(out).first(size));
+  bool ok = size == 17 && frame.version() == mav::Version::v1 && frame.sequence() == 0 && link.next_sequence() == 1;
+
+  size = link.encode_to({42, 7}, rate_param(), out);
+  frame = *mav::FrameView::from(std::span<const std::byte>(out).first(size));
+  ok = ok && frame.version() == mav::Version::v1 && frame.sequence() == 1 &&
+       mav::target_of(frame, table.find(mav::id_of<PARAM_SET>)) == mav::Address{42, 7} &&
+       mav::crc_ok(frame, mav::message_info<PARAM_SET>.crc_extra);
+
+  ok = ok && link.encode_to({1000, 7}, rate_param(), out) == 0 && link.next_sequence() == 2;
+
+  link.set_version(mav::Version::v2);
+  size = link.encode_to({1000, 7}, rate_param(), out);
+  frame = *mav::FrameView::from(std::span<const std::byte>(out).first(size));
+  ok = ok && link.version() == mav::Version::v2 && frame.version() == mav::Version::v2 && frame.sequence() == 2 &&
+       frame.header_target() == 1000u;
+
+  // A key does not sign MAVLink 1 frames, and its timestamp does not move for them.
+  mav::SigningLink signing{test_key(), 3, 1000};
+  mav::Sender old_radio{{1, 1}, &signing, mav::Version::v1};
+  size = old_radio.encode(heartbeat, out);
+  return ok && size == 17 && signing.timestamp == 1000;
+}
+static_assert(sender_speaks_v1());
+
+// The parser finds both kinds in one stream, wherever it is cut, and counts the MAVLink 1 ones.
+constexpr Stream mixed_stream() {
+  Stream s;
+  const auto add = [&](const Encoded& e) { s.add_bytes(std::span<const std::byte>(e.bytes).first(e.size)); };
+  s.add_bytes(std::to_array({std::byte{0xfe}, std::byte{0x02}, std::byte{0x33}}));  // a false start
+  add(encode_v1(heartbeat));
+  add(encode(status_text()));
+  add(encode_v1(rate_param()));
+  s.add_bytes(std::to_array({std::byte{0x11}, std::byte{0xfe}}));
+  add(encode_v1(heartbeat));
+  return s;
+}
+struct Mixed {
+  std::uint64_t ids = 1;
+  std::uint32_t frames = 0, v1 = 0, skipped = 0;
+  constexpr bool operator==(const Mixed&) const = default;
+};
+constexpr Mixed mixed_frames(const Stream& stream, std::size_t cut, mav::ParserOptions options = {}) {
+  const std::span<const std::byte> all(stream.bytes.data(), stream.size);
+  mav::Parser parser{table, options};
+  Mixed found;
+  const auto on_frame = [&](const mav::Received& r) {
+    found.ids = found.ids * 1000 + std::to_underlying(r.frame.message_id()) % 1000;
+    found.v1 += r.frame.version() == mav::Version::v1;
+  };
+  parser.feed(all.first(cut), on_frame);
+  parser.feed(all.subspan(cut), on_frame);
+  parser.flush(on_frame);
+  found.frames = parser.stats().frames;
+  found.v1 = found.v1 == parser.stats().v1_frames ? found.v1 : ~0u;
+  found.skipped = parser.stats().skipped_bytes;
+  return found;
+}
+constexpr bool every_cut_finds(const Stream& stream, const Mixed& expected, mav::ParserOptions options = {}) {
+  for (std::size_t cut = 0; cut <= stream.size; ++cut) {
+    if (mixed_frames(stream, cut, options) != expected) {
+      return false;
+    }
+  }
+  return true;
+}
+static_assert(every_cut_finds(mixed_stream(), {1'000'253'023'000, 4, 3, 5}));
+// Switched off, MAVLink 1 frames are noise like any other.
+static_assert(every_cut_finds(mixed_stream(),
+                              {1'253, 1, 0,
+                               static_cast<std::uint32_t>(mixed_stream().size - encode(status_text()).size)},
+                              {.mavlink1 = false}));
+// Also where the parser comes upon one in the bytes it kept: here the start byte before the
+// MAVLink 1 frame makes a candidate that is given up only when the data ends.
+constexpr Stream kept_stream() {
+  Stream s;
+  s.add_bytes(std::to_array({std::byte{mav::magic_v2}}));
+  Encoded e;
+  e.size = mav::encode_raw_v1(mav::id_of<HEARTBEAT>, mav::message_info<HEARTBEAT>.crc_extra,
+                              encode(heartbeat).frame().payload().first(4), {1, 1}, 7, e.bytes);
+  s.add_bytes(std::span<const std::byte>(e.bytes).first(e.size));
+  s.add(status_text());
+  return s;
+}
+static_assert(every_cut_finds(kept_stream(), {1'000'253, 2, 1, 1}));
+static_assert(every_cut_finds(kept_stream(), {1'253, 1, 0, 1 + 12}, {.mavlink1 = false}));
+
+// A receiver with a key reports a MAVLink 1 frame as unsigned: whether to take it is the
+// caller's decision, as for any unsigned frame.
+constexpr bool v1_is_unsigned() {
+  mav::SigningLink link{test_key(), 3, 1000};
+  mav::Receiver<4> receiver{table, &link};
+  const Encoded e = encode_v1(heartbeat);
+  mav::SignatureStatus status = mav::SignatureStatus::not_checked;
+  receiver.feed(std::span<const std::byte>(e.bytes).first(e.size),
+                [&](const mav::Received& r) { status = r.signature; });
+  return status == mav::SignatureStatus::unsigned_frame;
+}
+static_assert(v1_is_unsigned());
+
+// Raw MAVLink 1 frames: from the payload of a MAVLink 2 frame as it came, cut short or with
+// extensions, the same frame as from the struct.
+constexpr bool same_frame(const Encoded& a, const Encoded& b) {
+  return a.size == b.size && a.size != 0 &&
+         std::ranges::equal(std::span(a.bytes).first(a.size), std::span(b.bytes).first(b.size));
+}
+constexpr bool raw_v1_frames() {
+  const mav::Entry& text_entry = *table.find(mav::id_of<STATUSTEXT>);
+  const mav::Entry& param_entry = *table.find(mav::id_of<PARAM_SET>);
+  Encoded e;
+  e.size = mav::encode_raw_v1(text_entry, encode(status_text()).frame().payload(), {1, 1}, 7, e.bytes);
+  bool ok = same_frame(e, encode_v1(status_text()));
+
+  const Encoded short_frame = encode(PARAM_SET{.target_system = 3});  // trimmed to a few bytes
+  e = {};
+  e.size = mav::encode_raw_v1(param_entry, short_frame.frame().payload(), {1, 1}, 7, e.bytes);
+  ok = ok && short_frame.frame().payload_size() < 23 && e.size == 6 + 23 + 2 &&
+       same_frame(e, encode_v1(PARAM_SET{.target_system = 3}));
+
+  PARAM_SET readdressed = rate_param();
+  mav::set_target(readdressed, {9, 8});
+  e = {};
+  e.size = mav::encode_raw_to_v1({9, 8}, param_entry, encode(rate_param()).frame().payload(), {1, 1}, 7, e.bytes);
+  ok = ok && same_frame(e, encode_v1(readdressed));
+
+  // A target in extension fields is not written, and nothing beyond the frame is touched.
+  // COMMAND_ACK is 3 bytes without its extensions, and has its target 5 bytes further on.
+  const mav::Entry& ack_entry = *table.find(mav::id_of<COMMAND_ACK>);
+  std::array<std::byte, 6 + 3 + 2 + 5> exact{};
+  ok = ok && ack_entry.target_system_offset == 8 &&
+       mav::encode_raw_to_v1({9, 8}, ack_entry, {}, {1, 1}, 7, std::span(exact).first(11)) == 11 &&
+       exact[14] == std::byte{0} && exact[15] == std::byte{0};
+
+  std::array<std::byte, mav::max_frame_size> out{};
+  return ok && mav::encode_raw_v1(mav::MessageId{256}, 0, {}, {1, 1}, 0, out) == 0 &&
+         mav::encode_raw_v1(text_entry, {}, {256, 1}, 0, out) == 0 &&
+         mav::encode_raw_to_v1({256, 1}, param_entry, {}, {1, 1}, 0, out) == 0 &&
+         mav::encode_raw_to_v1({1, 1}, *table.find(mav::id_of<HEARTBEAT>), {}, {1, 1}, 0, out) == 0 &&
+         mav::encode_raw_v1(text_entry, {}, {1, 1}, 0, std::span(out).first(58)) == 0;
+}
+static_assert(raw_v1_frames());
+
+// Taken apart and put together, a MAVLink 1 frame is the same frame; parts that MAVLink 1
+// cannot hold do not join.
+constexpr bool v1_parts() {
+  const Encoded e = encode_v1(rate_param());
+  mav::FrameParts parts = mav::split_frame(e.frame());
+  std::array<std::byte, mav::max_frame_size> out{};
+  bool ok = joins_to_the_same(e) && parts.version == mav::Version::v1 && parts.signature.empty();
+  parts.system = 256;
+  ok = ok && mav::join_frame(parts, out) == 0;
+  parts = mav::split_frame(e.frame());
+  parts.id = mav::MessageId{256};
+  ok = ok && mav::join_frame(parts, out) == 0;
+  parts = mav::split_frame(e.frame());
+  parts.incompat_flags = mav::iflag_signed;
+  ok = ok && mav::join_frame(parts, out) == 0;
+  parts = mav::split_frame(e.frame());
+  return ok && mav::join_frame(parts, std::span(out).first(e.size - 1)) == 0 && mav::join_frame(parts, out) == e.size;
+}
+static_assert(v1_parts());
+
+// One sender's sequence numbers run through both kinds of frame.
+constexpr bool sequence_runs_through_both() {
+  mav::Sender link{{1, 1}};
+  mav::SequenceTracker<2> tracker;
+  std::array<std::byte, mav::max_frame_size> out{};
+  std::uint32_t lost = 0;
+  for (int i = 0; i < 6; ++i) {
+    link.set_version(i % 2 ? mav::Version::v1 : mav::Version::v2);
+    const std::size_t size = link.encode(heartbeat, out);
+    const mav::FrameView frame = *mav::FrameView::from(std::span<const std::byte>(out).first(size));
+    lost += tracker.note(mav::source_of(frame), frame.sequence());
+  }
+  return lost == 0;
+}
+static_assert(sequence_runs_through_both());
+
 }  // namespace
 
 int main() {}

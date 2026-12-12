@@ -1,7 +1,7 @@
 // Run-time test of the parser on random noisy streams, with the C parser alongside.
 //
-// A stream is a run of frames packed by the C library, with garbage between them, some of
-// them damaged and some cut short. For each stream:
+// A stream is a run of frames packed by the C library, MAVLink 2 and MAVLink 1 mixed, with
+// garbage between them, some of them damaged and some cut short. For each stream:
 //  - our parser must find exactly what a plain scan of the whole stream finds (see
 //    reference_scan), however the stream is cut into chunks, and nothing with a bad CRC;
 //  - every undamaged frame must be found, unless something that starts earlier overlaps it:
@@ -47,9 +47,15 @@ struct Random {
   std::uint32_t id() { return below(3) == 0 ? static_cast<std::uint32_t>(next()) : below(256); }
 };
 
+// One frame in three is MAVLink 1, which has one byte for a system ID.
 Bytes random_frame(Random& r) {
   mavlink_message_t m{};
-  const std::uint32_t sys = r.id();
+  const bool v1 = r.below(3) == 0;
+  const auto id = [&] { return v1 ? r.below(256) : r.id(); };
+  mavlink_status_t* const status = mavlink_get_channel_status(MAVLINK_COMM_0);
+  status->flags =
+      v1 ? (status->flags | MAVLINK_STATUS_FLAG_OUT_MAVLINK1) : (status->flags & ~MAVLINK_STATUS_FLAG_OUT_MAVLINK1);
+  const std::uint32_t sys = id();
   const std::uint8_t comp = static_cast<std::uint8_t>(r.next());
   char text[50];
   for (char& c : text) {
@@ -60,10 +66,10 @@ Bytes random_frame(Random& r) {
       mavlink_msg_heartbeat_pack(sys, comp, &m, r.next(), r.next(), r.next(), r.next(), r.next());
       break;
     case 1:
-      mavlink_msg_timesync_pack(sys, comp, &m, r.next(), r.below(2) ? 0 : r.next(), r.id(), r.next());
+      mavlink_msg_timesync_pack(sys, comp, &m, r.next(), r.below(2) ? 0 : r.next(), id(), r.next());
       break;
     case 2:
-      mavlink_msg_param_set_pack(sys, comp, &m, r.id(), r.next(), text, 1.5f, r.next());
+      mavlink_msg_param_set_pack(sys, comp, &m, id(), r.next(), text, 1.5f, r.next());
       break;
     case 3: {
       const float q[4] = {0, 0, r.below(2) ? 0.0f : 1.0f, 0};
@@ -106,7 +112,7 @@ Stream random_stream(Random& r) {
   const auto garbage = [&](std::uint32_t max) {
     for (std::uint32_t n = r.below(max + 1); n > 0; --n) {
       // Start bytes are common in the garbage, to provoke false starts.
-      s.bytes.push_back(r.below(4) == 0 ? 0xfd : static_cast<std::uint8_t>(r.next()));
+      s.bytes.push_back(r.below(4) == 0 ? (r.below(3) == 0 ? 0xfe : 0xfd) : static_cast<std::uint8_t>(r.next()));
     }
   };
   for (std::uint32_t n = 1 + r.below(30); n > 0; --n) {
@@ -128,8 +134,8 @@ Stream random_stream(Random& r) {
       case 1:   // cut short
         frame.resize(r.below(frame.size()));
         // Followed by a byte that is not a start byte. Otherwise a frame cut by one byte whose
-        // last CRC byte is 0xfd is completed by the next frame's start byte, and that next
-        // frame, though undamaged, is rightly not found.
+        // last CRC byte is a start byte is completed by the next frame's start byte, and that
+        // next frame, though undamaged, is rightly not found.
         frame.push_back(0);
         break;
       default:
@@ -208,6 +214,8 @@ std::vector<Span> reference_scan(const Bytes& stream, std::vector<Span>& passed)
     if (stream[at] == mav::magic_v2 && at + 3 <= bytes.size() && (stream[at + 2] & ~mav::iflag_known) == 0) {
       size = mav::header_layout(stream[at + 2]).payload + stream[at + 1] + mav::crc_size +
              ((stream[at + 2] & mav::iflag_signed) ? mav::signature_size : 0);
+    } else if (stream[at] == mav::magic_v1 && at + 2 <= bytes.size()) {
+      size = mav::header_size_v1 + stream[at + 1] + mav::crc_size;
     }
     if (size != 0 && at + size <= bytes.size()) {
       const mav::FrameView frame = *mav::FrameView::from(bytes.subspan(at, size));
@@ -252,7 +260,7 @@ bool is_subsequence(const std::vector<Bytes>& part, const std::vector<Bytes>& wh
 int main() {
   Random r;
   int failures = 0;
-  long intact = 0, found = 0, found_by_c = 0;
+  long intact = 0, found = 0, found_v1 = 0, found_by_c = 0;
   const auto expect = [&](bool ok, const char* what, int round) {
     if (!ok && ++failures <= 20) {
       std::printf("FAIL round %d: %s\n", round, what);
@@ -307,12 +315,13 @@ int main() {
 
     intact += static_cast<long>(s.intact.size());
     found += static_cast<long>(whole.size());
+    found_v1 += std::count_if(whole.begin(), whole.end(), [](const Bytes& f) { return f[0] == mav::magic_v1; });
     found_by_c += static_cast<long>(c.size());
   }
   std::printf(
       "noisy streams: %ld undamaged frames sent, %ld of them overlapped by a chance frame, %ld under garbage that "
-      "looked like an unknown frame; found: ours %ld, C parser %ld; %d failures\n",
-      intact, overlapped, passed_over, found, found_by_c, failures);
+      "looked like an unknown frame; found: ours %ld (%ld of them MAVLink 1), C parser %ld; %d failures\n",
+      intact, overlapped, passed_over, found, found_v1, found_by_c, failures);
 
   // Clean streams: exactly the frames outside the tunnels, however the stream is cut.
   long outside = 0, tunnels = 0;

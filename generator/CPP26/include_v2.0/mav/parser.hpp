@@ -13,6 +13,9 @@
 ///     });
 ///
 /// mav::Receiver is the same with the signature check added.
+///
+/// Frames of MAVLink 1 and MAVLink 2 are found alike, also mixed in one stream;
+/// `received.frame.version()` tells which one it is.
 #pragma once
 
 #include <algorithm>
@@ -65,11 +68,16 @@ struct ParserOptions {
   /// Deliver frames of a known message with a wrong CRC and continue after them. If the
   /// candidate was garbage, a real frame that starts inside it is lost.
   bool deliver_bad_crc = false;
+  /// Find MAVLink 1 frames as well. They cannot be signed and name systems with one byte.
+  /// Switch it off where only MAVLink 2 is spoken: their start byte in noise then starts no
+  /// search.
+  bool mavlink1 = true;
 };
 
 /// Counters of a Parser since it was made.
 struct ParserStats {
   std::uint32_t frames = 0;         ///< Frames delivered.
+  std::uint32_t v1_frames = 0;      ///< Those of them that were MAVLink 1.
   std::uint32_t skipped_bytes = 0;  ///< Bytes that were not part of any delivered frame.
   /// Complete frames of a known message with a wrong CRC, delivered or not. On a clean link
   /// these are damaged frames; in noise, bytes that happened to look like a frame.
@@ -109,10 +117,9 @@ class Parser {
     // First finish what an earlier chunk left behind.
     while (kept_ != 0) {
       const std::span<const std::byte> kept(kept_bytes_.data(), kept_);
-      if (kept[0] != std::byte{magic_v2}) {
+      if (!is_start(kept[0])) {
         // Left over after a frame or a false start: move on to the next start byte.
-        const auto next = std::find(kept.begin(), kept.end(), std::byte{magic_v2});
-        const std::size_t skip = static_cast<std::size_t>(next - kept.begin());
+        const std::size_t skip = to_start(kept);
         stats_.skipped_bytes += skip;
         drop_kept(skip);
         continue;
@@ -141,9 +148,9 @@ class Parser {
 
     // Then work in the caller's memory.
     while (!chunk.empty()) {
-      const auto start = std::find(chunk.begin(), chunk.end(), std::byte{magic_v2});
-      stats_.skipped_bytes += static_cast<std::size_t>(start - chunk.begin());
-      chunk = chunk.subspan(static_cast<std::size_t>(start - chunk.begin()));
+      const std::size_t noise = to_start(chunk);
+      stats_.skipped_bytes += noise;
+      chunk = chunk.subspan(noise);
       if (chunk.empty()) {
         return;
       }
@@ -180,8 +187,7 @@ class Parser {
   constexpr void flush(OnFrame&& on_frame) {
     while (kept_ != 0) {
       const std::span<const std::byte> kept(kept_bytes_.data(), kept_);
-      const Candidate c =
-          kept[0] == std::byte{magic_v2} ? examine(kept, true) : Candidate{Verdict::not_a_frame, 0, nullptr, {}};
+      const Candidate c = is_start(kept[0]) ? examine(kept, true) : Candidate{Verdict::not_a_frame, 0, nullptr, {}};
       if (c.verdict == Verdict::frame) {
         deliver(kept.first(c.size), c, on_frame);
         drop_kept(c.size);
@@ -219,17 +225,22 @@ class Parser {
   // Judges the bytes at the start of `data`, which begins with the start byte. `at_end` says
   // that no bytes follow `data`.
   constexpr Candidate examine(std::span<const std::byte> data, bool at_end = false) {
-    constexpr std::size_t flags_end = 3;  // magic, length, incompat flags
-    if (data.size() < flags_end) {
-      return {Verdict::incomplete, flags_end, nullptr, {}};
+    // What tells the size: magic and length, and in MAVLink 2 the incompat flags.
+    const bool v1 = data[0] == std::byte{magic_v1};
+    const std::size_t size_known = v1 ? 2 : 3;
+    if (data.size() < size_known) {
+      return {Verdict::incomplete, size_known, nullptr, {}};
     }
     const std::uint8_t payload_size = static_cast<std::uint8_t>(data[1]);
-    const std::uint8_t incompat = static_cast<std::uint8_t>(data[2]);
-    if ((incompat & ~iflag_known) != 0) {
-      return {Verdict::not_a_frame, 0, nullptr, {}};
+    std::size_t size = header_size_v1 + payload_size + crc_size;
+    if (!v1) {
+      const std::uint8_t incompat = static_cast<std::uint8_t>(data[2]);
+      if ((incompat & ~iflag_known) != 0) {
+        return {Verdict::not_a_frame, 0, nullptr, {}};
+      }
+      size =
+          header_layout(incompat).payload + payload_size + crc_size + ((incompat & iflag_signed) ? signature_size : 0);
     }
-    const std::size_t size =
-        header_layout(incompat).payload + payload_size + crc_size + ((incompat & iflag_signed) ? signature_size : 0);
     if (data.size() < size) {
       return {Verdict::incomplete, size, nullptr, {}};
     }
@@ -262,8 +273,23 @@ class Parser {
   template <class OnFrame>
   constexpr void deliver(std::span<const std::byte> bytes, const Candidate& c, OnFrame& on_frame) {
     ++stats_.frames;
+    stats_.v1_frames += bytes[0] == std::byte{magic_v1};
     stats_.unknown_frames += c.entry == nullptr;
     on_frame(Received{*FrameView::from(bytes), c.entry, c.crc, SignatureStatus::not_checked});
+  }
+
+  // True for a byte a frame may start with.
+  constexpr bool is_start(std::byte b) const {
+    return b == std::byte{magic_v2} || (options_.mavlink1 && b == std::byte{magic_v1});
+  }
+
+  // How many bytes of `data` come before the first start byte.
+  constexpr std::size_t to_start(std::span<const std::byte> data) const {
+    const auto at = options_.mavlink1
+                        ? std::find_if(data.begin(), data.end(),
+                                       [](std::byte b) { return b == std::byte{magic_v2} || b == std::byte{magic_v1}; })
+                        : std::find(data.begin(), data.end(), std::byte{magic_v2});
+    return static_cast<std::size_t>(at - data.begin());
   }
 
   constexpr void skip(const Candidate& c) {
@@ -288,7 +314,8 @@ class Parser {
 /// The counterpart of mav::Sender; both share the link's SigningLink, as its timestamp is one.
 ///
 /// With a key, every frame whose CRC is not bad gets its signature checked, also a frame of
-/// an unknown message (the signature does not depend on knowing the message). Nothing is
+/// an unknown message (the signature does not depend on knowing the message). A MAVLink 1
+/// frame cannot be signed and is reported as `unsigned_frame`. Nothing is
 /// dropped for its signature: `signature` in what is delivered says what was found, and the
 /// caller decides, for example to let some messages through unsigned.
 ///

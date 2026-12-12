@@ -5,7 +5,8 @@ The generator writes plain structs with annotations; one generic library, which 
 annotations by reflection, does the encoding, decoding, parsing, signing and routing.
 
 Status: a working draft. It needs GCC 16.2 or later (`-std=c++26 -freflection`); no other
-compiler implements what it uses yet. MAVLink 1 is not supported.
+compiler implements what it uses yet. MAVLink 1 frames are read and written too, for links
+to radios and programs that speak nothing else.
 
 ## Quick start
 
@@ -87,14 +88,14 @@ struct [[=mav::message{.id = 111, .crc_extra = 34, .min_len = 16, .max_len = 18}
 
 | Header | What it has |
 | --- | --- |
-| `mav/codec.hpp` | `encode`, `encode_to`, `decode`, `Sender` (sending side of a link) |
+| `mav/codec.hpp` | `encode`, `encode_to`, `decode`, `Sender` (sending side of a link); `encode_v1`, `encode_to_v1` for MAVLink 1 |
 | `mav/parser.hpp` | `Parser`, `Receiver` (parser plus signature check) |
 | `mav/router.hpp` | `Router`: which links a frame goes to |
 | `mav/signing.hpp` | `SigningLink`, `SigningStreams`: MAVLink 2 signing |
 | `mav/address.hpp` | `target`, `set_target`, `source_of`, `target_of` |
 | `mav/features.hpp` | `has_message`, `has_field`, `set<"name">`, `get_or<"name">`, ... |
 | `mav/param.hpp` | parameter values in the float of `PARAM_VALUE` / `PARAM_SET` |
-| `mav/raw.hpp` | `encode_raw`: a frame from payload bytes; `split_frame`, `join_frame`: a frame as its parts and back |
+| `mav/raw.hpp` | `encode_raw`, `encode_raw_v1`: a frame from payload bytes; `split_frame`, `join_frame`: a frame as its parts and back |
 | `mav/sequence.hpp` | `SequenceTracker`: frames lost and out of order, per sender, from the sequence numbers |
 | `mav/visit.hpp` | `visit`: decode a frame whose message type is known only at run time |
 | `mav/text.hpp` | optional: `to_json`, `to_yaml`, `enumerator_name`, `message_name`, for logs |
@@ -165,10 +166,24 @@ payload may be a file or a tunnelled byte stream that somebody else wrote. If it
 searched like noise, a frame written into that payload would be delivered under the name
 of whoever carried it. So such a frame is passed over whole when the start of the next
 frame follows it, or the end of the data at `flush()`; only when something else follows is
-it taken for noise and searched. In the test with heavy noise this costs 0.7 % of the
-frames; passing over every such frame blindly, as the C parser does, would cost 12 %.
+it taken for noise and searched. In the test with heavy noise, where every fourth noise
+byte is a start byte, this costs 3.6 % of the undamaged frames. With MAVLink 2 alone it
+was 0.7 %, against 12 % for passing over every such frame blindly, as the C parser does:
+the start of a MAVLink 1 frame has no flags byte that would give a false one away.
 A parser that is out of step, after noise or a late start, can still find a frame inside
 a payload, like any MAVLink parser: against that only signing helps.
+
+**MAVLink 1 is a second form of frame, not a second library.** The parser finds both forms
+in one stream and `frame.version()` tells them apart; all else is the same for both: the
+table, `decode`, the router, the sequence numbers. `ParserOptions::mavlink1` switches the
+reading off for a link that has no use for it. A `Sender` is told which form its link
+speaks and can be switched; when to switch, for example once the other side was heard to
+speak MAVLink 2, is the caller's rule. A MAVLink 1 frame carries the message without its
+extension fields, as the C library sends it, and they read as zero; pymavlink sends them
+all the same, and that is understood too. What MAVLink 1 cannot say is not sent, and
+nothing is cut to fit: `encode_v1()` returns 0 for a message ID or a system ID above 255.
+MAVLink 1 frames cannot be signed, so a `Receiver` with a key reports each of them as
+unsigned, and a link that accepts only signed frames drops them by the rule it has anyway.
 
 **Signing needs two things from the caller.** The timestamp of every link with a key must
 follow a clock, also on a link that only receives: it is what makes a recorded frame old.
@@ -244,9 +259,9 @@ definitions as the further ones.
 
 | Test | What it shows |
 | --- | --- |
-| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, sequence numbers, text, annotations against reflection |
+| `static_test.cpp` | compile-time: round trips, exact bytes of known frames, truncation, wide IDs, signing rules, parser, router, raw frames, sequence numbers, MAVLink 1, text, annotations against reflection |
 | `interop_c.cpp` | random messages against the generated C library: same bytes, each side parses the other; signed frames; parameter union |
-| `parser_c.cpp` | random noisy streams: every undamaged frame is found unless garbage that passes for a frame covers it, compared with a reference scan and the C parser; clean streams: no frame is found inside the payload of an unknown message |
+| `parser_c.cpp` | random noisy streams of MAVLink 2 and MAVLink 1 frames: every undamaged frame is found unless garbage that passes for a frame covers it, compared with a reference scan and the C parser; clean streams: no frame is found inside the payload of an unknown message |
 | `generator_checks.py` | every array field whose name hints at a secret is marked `mav::secret` or was reviewed; dialect names that cannot be namespaces are refused |
 | `dialect_test.cpp` | every message of `common` against the C library, 200 random payloads each |
 | `interop_py.cpp`, `interop_py.py` | every message of `common` against pymavlink, both directions; its JSON against the values sent and its YAML against the JSON; signing: the same bytes from both signers, and the same verdict from both receivers on frames signed by either side: new ones, ones with an old timestamp, accepted ones sent again byte for byte, first frames up to and over a minute late, damaged, wrongly keyed and unsigned ones |
@@ -264,6 +279,9 @@ On a Ryzen 7 9700X, GCC 16.2, `-O2`, one core:
   No sockets and no copying to output links are in this figure.
 - Encoding an `ATTITUDE_QUATERNION`: 62 ns. Signing adds about 305 ns with the portable
   hash and about 100 ns with the SHA instructions.
+- Reading MAVLink 1 as well costs nothing on frames (2 GB of frames per second either
+  way). Bytes that are no frame are passed over at 7 GB/s; with MAVLink 2 alone, where one
+  start byte is looked for, at 200 GB/s.
 - Sizes on x86-64: `Sender` 24 bytes, `Parser` 336, `Receiver<16>` 632, `Receiver<0>` 384
   (senders remembered elsewhere), `Router<64>` 1304.
 - Including the generated `common.hpp` takes 0.45 s; building the table of all 390 messages
@@ -278,7 +296,6 @@ never run.
 
 ## Not done
 
-- MAVLink 1.
 - Clang: it has no annotations yet. clang-format 23 handles the library but pulls
   annotations apart, so generated headers switch it off.
 - C++ modules.
