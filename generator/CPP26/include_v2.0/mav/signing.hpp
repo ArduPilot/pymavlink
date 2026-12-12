@@ -41,6 +41,12 @@ namespace mav {
 /// The secret both ends share.
 using SigningKey = std::array<std::byte, 32>;
 
+struct SigningLink;
+
+namespace detail {
+constexpr void append_signature(std::span<std::byte> out, std::size_t size, SigningLink& link);
+}
+
 /// Signing state of one link, owned by the caller.
 struct SigningLink {
   SigningKey key;        ///< The same on both ends of the link.
@@ -50,6 +56,9 @@ struct SigningLink {
   /// clock (never below its current value), regularly and not only at the start, and must
   /// keep it across restarts, so that it never goes back.
   std::uint64_t timestamp;
+  /// Not for the caller to set. The encoder reaches the code that signs only through this
+  /// pointer, so a program that has no SigningLink does not carry the hash.
+  void (*sign)(std::span<std::byte> out, std::size_t size, SigningLink& link) = &detail::append_signature;
 };
 
 namespace detail {
