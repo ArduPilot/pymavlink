@@ -110,5 +110,3 @@ inline constexpr wip_t wip{};
 #define MAV_WIP
 #endif
 /// @}
-
-namespace mav {}  // namespace mav
