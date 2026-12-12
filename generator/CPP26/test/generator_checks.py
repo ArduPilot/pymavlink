@@ -51,7 +51,7 @@ def main():
                   'NOT_SECRET here' % (message, name))
     secret = sum(1 for _, name in hinting if name in mavgen_cpp26.SECRET_FIELDS)
 
-    refused = ['shared', 'my-dialect', '2fast', 'class', 'two words', '']
+    refused = ['shared', 'my-dialect', '2fast', 'class', 'two words', '', 'std', 'mav', 'mavlink']
     for basename in refused:
         try:
             mavgen_cpp26.check_dialect_names([Dialect(basename)])
@@ -59,7 +59,7 @@ def main():
             continue
         failures += 1
         print("FAIL a dialect called '%s' was not refused" % basename)
-    mavgen_cpp26.check_dialect_names([Dialect('common'), Dialect('ASLUAV'), Dialect('my_dialect2')])
+    mavgen_cpp26.check_dialect_names([Dialect('common'), Dialect('ASLUAV'), Dialect('my_dialect2'), Dialect('msg')])
 
     print('generator: %d array fields with a telling name, %d marked secret, the others reviewed; %d bad dialect '
           'names refused; %d failures' % (len(hinting), secret, len(refused), failures))

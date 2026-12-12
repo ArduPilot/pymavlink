@@ -479,6 +479,10 @@ def check_dialect_names(xml_list):
         if name == 'shared':
             raise ValueError("C++26: a dialect cannot be called 'shared': mavlink::shared holds the enums that "
                              "several dialects add to")
+        if name in ('std', 'mav', 'mavlink'):
+            raise ValueError("C++26: a dialect cannot be called '%s': inside the namespace mavlink::%s that name "
+                             "would no longer mean the namespace %s the generated code uses; rename the file"
+                             % (name, name, name))
 
 
 def generate(basename, xml_list):
