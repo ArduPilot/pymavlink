@@ -102,6 +102,29 @@ if command -v clang-format >/dev/null; then
   echo "clang-format: ok"
 fi
 
+# Without signing: MAV_NO_SIGNING leaves the code that signs and its hash out of a program,
+# and code that signs then does not compile. First the same file with signing, which shows
+# that the part that must not compile is refused for no other reason.
+$cxx $flags $checked -O2 -DTRY_SIGNING "$here/test/no_signing_test.cpp" -o "$build/signing_test"
+"$build/signing_test"
+$cxx $flags $checked -O2 -DMAV_NO_SIGNING "$here/test/no_signing_test.cpp" -o "$build/no_signing_test"
+"$build/no_signing_test"
+if command -v nm >/dev/null; then
+  if ! nm -C "$build/signing_test" | grep -q 'mav::Sha256'; then
+    echo "FAILED: the hash was not found in a program that signs, so looking for it shows nothing"
+    exit 1
+  fi
+  if nm -C "$build/no_signing_test" | grep -q 'mav::Sha256'; then
+    echo "FAILED: the hash is in a program built with MAV_NO_SIGNING"
+    exit 1
+  fi
+fi
+if $cxx $flags -DMAV_NO_SIGNING -DTRY_SIGNING -fsyntax-only "$here/test/no_signing_test.cpp" 2>/dev/null; then
+  echo "FAILED: code that signs compiles with MAV_NO_SIGNING"
+  exit 1
+fi
+echo "MAV_NO_SIGNING: no hash in the program, and code that signs does not compile"
+
 # The example: it must build and run.
 $cxx $flags $checked -O2 "$here/test/example.cpp" -o "$build/example"
 "$build/example" >/dev/null

@@ -26,6 +26,11 @@
 /// Nothing here is synchronised. A SigningLink used by a sender and a receiver on different
 /// threads, or a SigningStreams shared by receivers on different threads, needs a lock around
 /// each use.
+///
+/// A program that encodes carries the code that signs and its hash, also if it never signs.
+/// Defining MAV_NO_SIGNING, in every file of the program alike, leaves them out. SigningLink
+/// is then a type without a definition, so that code which signs or checks a signature does
+/// not compile; the rest works as before.
 #pragma once
 
 #include <array>
@@ -41,6 +46,10 @@ namespace mav {
 /// The secret both ends share.
 using SigningKey = std::array<std::byte, 32>;
 
+#ifdef MAV_NO_SIGNING
+/// Never defined in a program built with MAV_NO_SIGNING: it has no signing.
+struct SigningLink;
+#else
 /// Signing state of one link, owned by the caller. It is data only, so it can be saved and
 /// read back whole, which is one way to keep the timestamp across restarts.
 struct SigningLink {
@@ -52,12 +61,14 @@ struct SigningLink {
   /// keep it across restarts, so that it never goes back.
   std::uint64_t timestamp;
 };
+#endif
 
 namespace detail {
 
 inline constexpr std::size_t signature_hash_size = 6;
 inline constexpr std::size_t signature_stamp_size = 7;  // link ID and timestamp, the hashed part of the block
 
+#ifndef MAV_NO_SIGNING
 // The signature of a frame: `frame_and_stamp` is everything from the start byte up to and
 // including the link ID and timestamp that follow the CRC.
 constexpr std::array<std::byte, signature_hash_size> signature_of(const SigningKey& key,
@@ -72,6 +83,7 @@ constexpr std::array<std::byte, signature_hash_size> signature_of(const SigningK
   }
   return signature;
 }
+#endif
 
 // The last timestamp of one sender.
 struct SigningStream {
@@ -103,6 +115,7 @@ struct SigningState {
 // A new sender is refused if its timestamp is more than this behind ours: one minute.
 inline constexpr std::uint64_t signing_max_lag = 60u * 100'000u;
 
+#ifndef MAV_NO_SIGNING
 // Appends the signature block to an encoded frame of `size` bytes in `out`, whose header
 // already carries iflag_signed. Uses and advances the link's timestamp.
 constexpr void append_signature(std::span<std::byte> out, std::size_t size, SigningLink& link) {
@@ -116,6 +129,7 @@ constexpr void append_signature(std::span<std::byte> out, std::size_t size, Sign
     out[size + signature_stamp_size + i] = signature[i];
   }
 }
+#endif
 
 }  // namespace detail
 
@@ -132,6 +146,13 @@ enum class SignatureStatus : std::uint8_t {
 
 namespace detail {
 
+#ifdef MAV_NO_SIGNING
+// Never called, as there is no SigningLink to call it with; here so that a Receiver, which
+// would call it for a link that has one, compiles.
+constexpr SignatureStatus verify_signature(FrameView, SigningLink&, std::span<SigningStream>, SigningState&) {
+  return SignatureStatus::not_checked;
+}
+#else
 // The check behind SigningStreams::verify(), written once for every N. `streams` is the whole
 // table, of which the first `state.count` places are in use.
 constexpr SignatureStatus verify_signature(FrameView frame, SigningLink& link, std::span<SigningStream> streams,
@@ -193,6 +214,7 @@ constexpr SignatureStatus verify_signature(FrameView frame, SigningLink& link, s
   }
   return SignatureStatus::good;
 }
+#endif
 
 }  // namespace detail
 

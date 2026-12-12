@@ -187,8 +187,12 @@ constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target, bool
   if (signing == nullptr) {
     return end + crc_size;
   }
+#ifdef MAV_NO_SIGNING
+  return 0;  // not reached: a program built without signing has no SigningLink to give
+#else
   append_signature(out, end + crc_size, *signing);
   return end + crc_size + signature_size;
+#endif
 }
 
 // Copies a payload that was sent short to `out` and fills the rest of `out` with zeros.

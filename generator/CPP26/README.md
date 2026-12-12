@@ -197,6 +197,12 @@ And links that share a key should share one `SigningStreams`, given to each `Rec
 on their own they would each accept the same frame once. When the memory of senders is
 full, a new sender takes the place of one that was silent for over a minute.
 
+**Signing can be left out.** A program that encodes carries the code that signs and SHA-256
+with it, also if it never signs: about 1.1 KB on a Cortex-M. `-DMAV_NO_SIGNING`, given to
+every file of the program alike, leaves them out. `SigningLink` is then a type without a
+definition, so code that signs or checks a signature does not compile, and nothing is sent
+unsigned by mistake.
+
 **The router reads addresses only.** `Router::route()` returns a bit mask of links for a
 frame; it does not decode, copy or send. It learns where systems are from the frames it is
 given and forgets them when the caller's `tick()` says they have been silent; when its
@@ -279,6 +285,7 @@ definitions as the further ones.
 | `all_dialects_test.cpp` | all dialects of `all.xml` compile together |
 | `same_name_test.cpp`, `same_name.xml` | a message and an enum with one name |
 | `router_test.cpp` | the router's table against a model; prints a throughput figure |
+| `no_signing_test.cpp` | built with `MAV_NO_SIGNING`: encoding and parsing work, the hash is not in the program, code that signs does not compile |
 | `crc_test.cpp`, `sha256_test.cpp` | the code that runs against the code the compiler evaluates and against known values |
 | `example.cpp` | the example builds and runs |
 
