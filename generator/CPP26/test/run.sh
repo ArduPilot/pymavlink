@@ -1,13 +1,17 @@
 #!/bin/sh
-# Builds and runs the tests. Needs GCC 16 (CXX names the compiler, g++ by default), Python
-# and the mavlink XML definitions.
-#   test/run.sh <dir with common.xml> [build dir]
+# Builds and runs the tests. Needs GCC 16.2 or later (CXX names the compiler, g++ by default),
+# Python and the mavlink XML definitions.
+#   test/run.sh <dir with common.xml> [build dir [other definitions...]]
+# Of every further directory of definitions all dialects are generated and compiled, no more:
+# the tests themselves use messages of upstream MAVLink.
 set -eu
 here=$(cd "$(dirname "$0")/.." && pwd)
-xml=${1:?usage: run.sh <message_definitions/v1.0> [build dir]}
+xml=${1:?usage: run.sh <message_definitions/v1.0> [build dir [other definitions...]]}
 xml=$(cd "$xml" && pwd)
 build=${2:-$(mktemp -d)}
 cxx=${CXX:-g++}
+shift
+[ $# -gt 0 ] && shift
 
 # mavgen of this source tree, whatever its directory is called.
 mkdir -p "$build/src"
@@ -57,6 +61,14 @@ $cxx -std=c++26 -freflection -Wall -Wextra -O2 -Wno-address-of-packed-member -I"
 mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26_all" "$xml/all.xml"
 $cxx -std=c++26 -freflection -Wall -Wextra -I"$build/cpp26_all" -c "$here/test/all_dialects_test.cpp" -o "$build/all_dialects_test.o"
 echo "all dialects: ok"
+n=0
+for other in "$@"; do
+  n=$((n + 1))
+  mavgen --lang C++26 --wire-protocol 2.0 -o "$build/cpp26_other$n" "$other/all.xml"
+  printf '#include "all.hpp"\n#include "mav/entry.hpp"\nconstexpr mav::Table table{mavlink::all::entries()};\n' |
+    $cxx -std=c++26 -freflection -Wall -Wextra -I"$build/cpp26_other$n" -x c++ -fsyntax-only -
+  echo "all dialects of $other: ok"
+done
 
 # Style: the library and tests follow .clang-format; the generated headers switch it off.
 if command -v clang-format >/dev/null; then
