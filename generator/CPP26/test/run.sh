@@ -102,7 +102,8 @@ $marks -Werror -DMAV_WARN_DEPRECATED -DMAV_WARN_SUPERSEDED -DMAV_WARN_WIP "$here
 warned() {  # kind, the names that must be reported, and no others
   kind=$1
   shift
-  $marks -DMAV_WARN_$kind -DNAME_MARKED "$here/test/marks_test.cpp" 2>"$build/marks_$kind.txt"
+  # In the C locale: elsewhere the compiler may put other quotes around the names.
+  LC_ALL=C $marks -DMAV_WARN_$kind -DNAME_MARKED "$here/test/marks_test.cpp" 2>"$build/marks_$kind.txt"
   if [ "$(grep -c 'warning:' "$build/marks_$kind.txt")" != $# ]; then
     echo "FAILED: MAV_WARN_$kind: not $# warnings"
     exit 1
