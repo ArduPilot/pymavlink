@@ -180,6 +180,11 @@ with heavy noise, where every fourth noise byte is a start byte, the two rules c
 of the undamaged frames, the first alone 3.6 %. With MAVLink 2 alone the first cost
 0.7 %, against 12 % for passing over every such frame blindly, as the C parser does: the
 start of a MAVLink 1 frame has no flags byte that would give a false one away.
+Searching costs a CRC over every false frame, at worst a whole frame's work for each byte
+of noise, so the parser counts the bytes it checks in vain against those it delivers and
+stops searching while there are too many: a frame that fails its check is then passed
+over whole, as the C parser does. In the same test this costs another 0.05 % of the
+frames, and no stream costs more than a few times the work of clean frames.
 A parser that is out of step, after noise or a late start, can still find a frame inside
 a payload, like any MAVLink parser: against that only signing helps.
 

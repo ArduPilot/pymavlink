@@ -631,6 +631,35 @@ static_assert(every_cut_gives(stream_of({one_noise_byte(), damaged_carrier(), en
 static_assert(every_cut_gives(stream_of({damaged_carrier(), encode(heartbeat)}), {1'110'000, 0, 0},
                               {.deliver_bad_crc = true}));
 
+// The work that noise can cause is bounded. What looks like a frame and fails its check
+// after noise is searched, which finds the frame in the carrier's payload. After enough of
+// that, such a frame is passed over whole, and after good frames it is searched again.
+constexpr bool noise_is_searched_up_to_a_limit() {
+  mav::Parser parser{table};
+  int found_inside = 0;
+  const auto feed = [&](const Encoded& e) {
+    parser.feed(std::span<const std::byte>(e.bytes).first(e.size),
+                [&](const mav::Received& r) { found_inside += r.frame.message_id() == mav::id_of<PARAM_SET>; });
+  };
+  Encoded failing = encode(heartbeat);
+  failing.bytes[4] ^= std::byte{1};
+  feed(one_noise_byte());
+  feed(damaged_carrier());
+  bool ok = found_inside == 1;
+  for (std::size_t checked = 0; checked < 2 * mav::Parser::noise_limit; checked += failing.size) {
+    feed(failing);
+  }
+  feed(damaged_carrier());
+  ok = ok && found_inside == 1;
+  for (int i = 0; i < 4; ++i) {
+    feed(encode(heartbeat));
+  }
+  feed(one_noise_byte());
+  feed(damaged_carrier());
+  return ok && found_inside == 2;
+}
+static_assert(noise_is_searched_up_to_a_limit());
+
 // Links with one key that remember their senders together: a frame accepted on one is a
 // replay on the other. Each on its own would accept it once more.
 constexpr bool receivers_share_senders() {

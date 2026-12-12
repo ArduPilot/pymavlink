@@ -104,11 +104,26 @@ struct ParserStats {
 /// judged so only right after another frame; after noise, what looks like a frame and fails
 /// its check is most likely more noise, and is searched.
 ///
+/// Searching has a price: what looks like a frame is checked with a CRC over all of it, and
+/// in bytes of which every one starts such a frame that is a whole frame's work for each
+/// byte, a hundred times that of clean frames. So the work is counted. Every byte checked in
+/// a frame that failed and was then searched adds one to the count, every byte of a frame
+/// delivered takes `noise_per_frame_byte` from it, and while the count stands at
+/// `noise_limit`, a frame that fails its check is passed over whole, whatever follows it.
+/// That is how the C parser treats every such frame. It can pass over a real frame, and it
+/// bounds the work: no stream costs more than a few times what clean frames cost.
+///
 /// That holds while the parser is in step with the sender. After real noise, or when it
 /// starts to listen in the middle of a frame, it may find a frame inside a payload, as any
 /// MAVLink parser may; only signing protects against that.
 class Parser {
  public:
+  /// How many bytes may be checked in vain before frames that fail their check are no longer
+  /// searched, and how many of them each byte of a delivered frame makes up for (see above).
+  /// In the test with heavy noise twice as many bytes are checked in vain as are delivered.
+  static constexpr std::size_t noise_limit = 8 * max_frame_size;
+  static constexpr std::size_t noise_per_frame_byte = 4;
+
   /// `table` holds the messages whose CRC can be checked; all others are unknown.
   constexpr explicit Parser(Table table, ParserOptions options = {}) : table_(table), options_(options) {}
 
@@ -136,7 +151,7 @@ class Parser {
           return;  // chunk used up, still waiting
         }
         std::copy_n(chunk.begin(), take, kept_bytes_.begin() + kept_);
-        kept_ += take;
+        kept_ = static_cast<std::uint16_t>(kept_ + take);
         chunk = chunk.subspan(take);
         if (kept_ < c.size) {
           return;  // chunk used up, still waiting
@@ -168,7 +183,7 @@ class Parser {
       if (c.verdict == Verdict::incomplete) {
         // The whole rest is one unfinished candidate; it is no longer than a frame.
         std::copy(chunk.begin(), chunk.end(), kept_bytes_.begin());
-        kept_ = chunk.size();
+        kept_ = static_cast<std::uint16_t>(chunk.size());
         return;
       }
       if (c.verdict == Verdict::frame) {
@@ -218,6 +233,7 @@ class Parser {
   constexpr void reset() {
     kept_ = 0;
     in_step_ = true;
+    wasted_ = 0;
   }
 
   /// Frames delivered and bytes skipped so far.
@@ -281,10 +297,18 @@ class Parser {
       return {Verdict::frame, size, entry, CrcStatus::bad};
     }
     // A damaged frame or noise (see Parser). Right after a frame it is more likely the next
-    // frame, damaged, and what follows tells; after noise it is taken for more noise.
-    const Candidate c =
-        in_step_ ? by_what_follows(data, size, at_end, entry) : Candidate{Verdict::not_a_frame, size, entry, {}};
+    // frame, damaged, and what follows tells; after noise it is taken for more noise. Too
+    // much work wasted on noise, and it is passed over without a search.
+    Candidate c{Verdict::not_a_frame, size, entry, {}};
+    if (wasted_ >= noise_limit) {
+      c.verdict = Verdict::skip;
+    } else if (in_step_) {
+      c = by_what_follows(data, size, at_end, entry);
+    }
     stats_.crc_errors += c.verdict != Verdict::incomplete;
+    if (c.verdict == Verdict::not_a_frame) {
+      wasted_ = static_cast<std::uint16_t>(wasted_ + size);  // its bytes will be looked at again
+    }
     return c;
   }
 
@@ -302,6 +326,7 @@ class Parser {
   template <class OnFrame>
   constexpr void deliver(std::span<const std::byte> bytes, const Candidate& c, OnFrame& on_frame) {
     in_step_ = true;
+    wasted_ = static_cast<std::uint16_t>(wasted_ - std::min(std::size_t{wasted_}, noise_per_frame_byte * bytes.size()));
     ++stats_.frames;
     stats_.v1_frames += bytes[0] == std::byte{magic_v1};
     stats_.unknown_frames += c.entry == nullptr;
@@ -330,7 +355,7 @@ class Parser {
 
   constexpr void drop_kept(std::size_t count) {
     std::copy(kept_bytes_.begin() + count, kept_bytes_.begin() + kept_, kept_bytes_.begin());
-    kept_ -= count;
+    kept_ = static_cast<std::uint16_t>(kept_ - count);
   }
 
   Table table_;
@@ -339,7 +364,12 @@ class Parser {
   // byte was given up as noise. Here it lies in the padding after the options.
   bool in_step_ = true;
   ParserStats stats_;
-  std::size_t kept_ = 0;
+  // How many bytes are kept: at most a frame and one byte. Sixteen bits, so that the count
+  // of wasted work has room beside it.
+  std::uint16_t kept_ = 0;
+  // Bytes checked in frames that failed and were searched, less those made up for by frames
+  // delivered; never more than noise_limit and one frame.
+  std::uint16_t wasted_ = 0;
   // The start of an unfinished frame, or an unknown one and the byte that follows it.
   std::array<std::byte, max_frame_size + 1> kept_bytes_{};
 };

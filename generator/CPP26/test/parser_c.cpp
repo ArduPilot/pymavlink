@@ -206,12 +206,15 @@ std::vector<Bytes> parse_c(const Bytes& stream) {
 // at each start byte take the frame if it is complete, known and has a good CRC; pass over
 // it if it is complete, followed by a start byte or by the end of the stream, and either
 // unknown or right behind a frame that was taken or passed over; otherwise move on by one
-// byte. What was passed over goes into `passed`.
+// byte. And pass over a known one that fails its check, whatever follows it, while the
+// bytes so checked and then searched, less those of the frames taken, are noise_limit or
+// more. What was passed over goes into `passed`.
 std::vector<Span> reference_scan(const Bytes& stream, std::vector<Span>& passed) {
   std::vector<Span> found;
   const auto bytes = std::as_bytes(std::span(stream));
   std::size_t at = 0;
-  bool in_step = true;  // nothing was given up as noise since the last frame
+  bool in_step = true;     // nothing was given up as noise since the last frame
+  std::size_t wasted = 0;  // bytes checked in vain, less those of the frames found
   while (at < bytes.size()) {
     std::size_t size = 0;
     if (stream[at] == mav::magic_v2 && at + 3 <= bytes.size() && (stream[at + 2] & ~mav::iflag_known) == 0) {
@@ -229,15 +232,20 @@ std::vector<Span> reference_scan(const Bytes& stream, std::vector<Span>& passed)
         found.push_back({at, size});
         at += size;
         in_step = true;
+        wasted -= std::min(wasted, mav::Parser::noise_per_frame_byte * size);
         continue;
       }
       const std::size_t end = at + size;
-      if ((entry == nullptr || in_step) &&
-          (end == stream.size() || stream[end] == mav::magic_v2 || stream[end] == mav::magic_v1)) {
+      const bool frame_follows = end == stream.size() || stream[end] == mav::magic_v2 || stream[end] == mav::magic_v1;
+      const bool no_more_searching = entry != nullptr && wasted >= mav::Parser::noise_limit;
+      if (no_more_searching || ((entry == nullptr || in_step) && frame_follows)) {
         passed.push_back({at, size});
         at += size;
         in_step = true;
         continue;
+      }
+      if (entry != nullptr) {
+        wasted += size;  // checked, and now searched
       }
     }
     ++at;
