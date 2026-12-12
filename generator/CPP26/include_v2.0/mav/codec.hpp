@@ -187,7 +187,7 @@ constexpr std::uint8_t incompat_flags_for(SystemId source, SystemId target, bool
   if (signing == nullptr) {
     return end + crc_size;
   }
-  signing->sign(out, end + crc_size, *signing);  // not called by name: see SigningLink::sign
+  append_signature(out, end + crc_size, *signing);
   return end + crc_size + signature_size;
 }
 

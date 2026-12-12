@@ -1,8 +1,10 @@
 // Compile-time tests. If this file compiles, they pass.
 #include <array>
 #include <cstddef>
+#include <meta>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 
 #include "common.hpp"
@@ -322,6 +324,12 @@ constexpr Encoded encode_signed(const M& msg, mav::SigningLink& link, mav::Addre
   e.size = mav::encode(msg, from, 7, e.bytes, &link);
   return e;
 }
+
+// A SigningLink is the caller's to save and read back: a key, a link ID and a timestamp, and
+// nothing that belongs to one build of the program, like a pointer to a function.
+static_assert(std::is_trivially_copyable_v<mav::SigningLink> && std::is_aggregate_v<mav::SigningLink>);
+static_assert(std::meta::nonstatic_data_members_of(^^mav::SigningLink, std::meta::access_context::unchecked()).size() ==
+              3);
 
 constexpr bool signing_works() {
   using enum mav::SignatureStatus;
