@@ -205,6 +205,7 @@ struct TextWriter {
     for (std::size_t i = 0; i < text.size();) {
       const auto c = static_cast<std::uint8_t>(text[i]);
       const std::size_t length = utf8_length(text.substr(i));
+      const std::string_view character = text.substr(i, length);
       if (c == '"' || c == '\\') {
         put('\\');
         put(text[i]);
@@ -212,8 +213,17 @@ struct TextWriter {
         put("\\u00");
         put(hex[c >> 4]);
         put(hex[c & 0xf]);
+      } else if (c == 0xc2 && static_cast<std::uint8_t>(text[i + 1]) < 0xa0) {
+        // U+0080 to U+009F, control characters too. Valid in JSON as they are, but not in
+        // YAML: a reader refuses them, or takes U+0085 for the end of a line.
+        put("\\u00");
+        put(hex[static_cast<std::uint8_t>(text[i + 1]) >> 4]);
+        put(hex[static_cast<std::uint8_t>(text[i + 1]) & 0xf]);
+      } else if (character == "\xef\xbf\xbe" || character == "\xef\xbf\xbf") {
+        // U+FFFE and U+FFFF are no characters, and YAML does not allow them either.
+        put(character[2] == '\xbe' ? std::string_view{"\\ufffe"} : std::string_view{"\\uffff"});
       } else {
-        put(text.substr(i, length));
+        put(character);
       }
       i += length ? length : 1;
     }

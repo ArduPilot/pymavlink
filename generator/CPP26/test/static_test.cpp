@@ -951,6 +951,20 @@ static_assert(
     json_of(text_status("say \"hi\"\t\\ \xd0\x96 \xff \xd0")).view() ==
     "{\"STATUSTEXT\":{\"severity\":\"WARNING\",\"text\":\"say \\\"hi\\\"\\u0009\\\\ \xd0\x96 \\u00ff \\u00d0\","
     "\"id\":0,\"chunk_seq\":0}}");
+// Valid UTF-8 that a YAML reader refuses or changes is escaped as well: the C1 control
+// characters (U+0085 reads back as a space) and the two non-characters U+FFFE and U+FFFF.
+// Their neighbours pass.
+static_assert(
+    json_of(text_status("\xc2\x80 \xc2\x85 \xc2\x9f \xc2\xa0 \xef\xbf\xbd \xef\xbf\xbe \xef\xbf\xbf")).view() ==
+    "{\"STATUSTEXT\":{\"severity\":\"WARNING\",\"text\":\"\\u0080 \\u0085 \\u009f \xc2\xa0 \xef\xbf\xbd \\ufffe "
+    "\\uffff\","
+    "\"id\":0,\"chunk_seq\":0}}");
+static_assert(yaml_of(text_status("\xc2\x85\xef\xbf\xbf")).view() ==
+              "- STATUSTEXT:\n"
+              "    severity: WARNING\n"
+              "    text: \"\\u0085\\uffff\"\n"
+              "    id: 0\n"
+              "    chunk_seq: 0\n");
 static_assert(yaml_of(text_status("yes")).view() ==
               "- STATUSTEXT:\n"
               "    severity: WARNING\n"

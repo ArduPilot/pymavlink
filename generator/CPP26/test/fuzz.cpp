@@ -244,8 +244,9 @@ Result receive(std::span<const std::byte> stream, mav::ParserOptions options, bo
   return result;
 }
 
-// Text for a log must be clean whatever the fields hold: valid UTF-8, no control characters,
-// and for JSON every string, list and object closed.
+// Text for a log must be clean whatever the fields hold: valid UTF-8, no control characters
+// (those above 0x7f included), neither of the non-characters U+FFFE and U+FFFF, which a YAML
+// reader refuses, and for JSON every string, list and object closed.
 bool text_is_clean(std::string_view text, bool json) {
   int depth = 0;
   bool in_string = false;
@@ -253,6 +254,11 @@ bool text_is_clean(std::string_view text, bool json) {
     const std::size_t length = mav::detail::utf8_length(text.substr(i));
     const char c = text[i];
     if (length == 0 || (static_cast<unsigned char>(c) < 0x20 && !(c == '\n' && !json && !in_string))) {
+      return false;
+    }
+    const std::string_view character = text.substr(i, length);
+    if (c == 0x7f || (length == 2 && character < "\xc2\xa0") || character == "\xef\xbf\xbe" ||
+        character == "\xef\xbf\xbf") {
       return false;
     }
     if (in_string) {
