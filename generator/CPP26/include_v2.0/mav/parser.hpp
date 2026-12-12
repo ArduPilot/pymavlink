@@ -138,6 +138,9 @@ class Parser {
         std::copy_n(chunk.begin(), take, kept_bytes_.begin() + kept_);
         kept_ += take;
         chunk = chunk.subspan(take);
+        if (kept_ < c.size) {
+          return;  // chunk used up, still waiting
+        }
       } else if (c.verdict == Verdict::frame) {
         deliver(kept.first(c.size), c, on_frame);
         drop_kept(c.size);
