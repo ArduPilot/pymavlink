@@ -38,6 +38,10 @@ using LinkMask = std::uint32_t;
 ///
 /// The router has no clock. The caller calls tick() at a steady pace, for example once every
 /// few seconds; a sender not heard on a link for two ticks is forgotten there.
+///
+/// A full table learns nobody new until a tick makes room; senders already in it stay
+/// reachable. Where frames are not signed, anybody on a link can invent senders and fill it,
+/// more so with 32-bit system IDs: choose Capacity with that in mind and watch refused().
 template <std::size_t Capacity>
 class Router {
   static_assert(std::has_single_bit(Capacity), "Capacity must be a power of two");
@@ -49,12 +53,18 @@ class Router {
   /// Changes the set of links that exist, when one comes or goes.
   constexpr void set_links(LinkMask links) { links_ = links; }
 
-  /// Notes that `source` was heard on `link`. Returns false if the table is full.
+  /// Notes that `source` was heard on `link`. Returns false if the table is full or there is
+  /// no such link number (they go from 0 to 31).
   /// Call it only for frames that are trusted: good CRC, and good signature where required.
   constexpr bool learn(Address source, unsigned link) {
-    const LinkMask bit = LinkMask{1} << link;
+    const LinkMask bit = bit_of(link);
+    if (bit == 0) {
+      return false;
+    }
     // The second record, with component 0, collects the links of the whole system.
-    return mark(source, bit) & mark({source.system, 0}, bit);
+    const bool learned = mark(source, bit) & mark({source.system, 0}, bit);
+    refused_ += !learned;
+    return learned;
   }
 
   /// The links on which `target` can be reached. Zero if it was never heard.
@@ -74,10 +84,11 @@ class Router {
   /// came from.
   constexpr LinkMask route(Address target, unsigned source_link) const {
     const LinkMask all = target.system == 0 ? links_ : links_of(target);
-    return all & links_ & ~(LinkMask{1} << source_link);
+    return all & links_ & ~bit_of(source_link);
   }
 
-  /// learn() and route() for one received frame.
+  /// learn() and route() for one received frame. A sender the table has no room for is
+  /// counted in refused(); its frame is routed all the same.
   constexpr LinkMask route(FrameView frame, const Entry* entry, unsigned source_link) {
     learn(source_of(frame), source_link);
     return route(target_of(frame, entry), source_link);
@@ -101,6 +112,9 @@ class Router {
   /// Number of records in the table.
   constexpr std::size_t size() const { return used_; }
 
+  /// How many times a sender could not be learned because the table was full.
+  constexpr std::uint32_t refused() const { return refused_; }
+
  private:
   struct Slot {
     Address address{};
@@ -108,6 +122,9 @@ class Router {
     LinkMask now = 0;     // links heard on since the last tick
     LinkMask before = 0;  // links heard on between the two ticks before
   };
+
+  // The bit of a link, or none for a number that is not a link.
+  static constexpr LinkMask bit_of(unsigned link) { return link < 32 ? LinkMask{1} << link : 0; }
 
   // Open addressing with linear probing: a record lives in its home slot or the next free
   // one after it.
@@ -160,6 +177,7 @@ class Router {
 
   LinkMask links_;
   std::size_t used_ = 0;
+  std::uint32_t refused_ = 0;
   std::array<Slot, Capacity> slots_{};
 };
 

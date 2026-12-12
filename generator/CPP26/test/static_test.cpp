@@ -694,6 +694,10 @@ constexpr bool router_routes() {
   ok = ok && router.route(mav::Address{9, 9}, 1) == a;
   router.set_links(a | b);
   ok = ok && router.route(mav::Address{0, 0}, 0) == b && router.route(mav::Address{7, 0}, 0) == b;  // link c is gone
+
+  // Link numbers end at 31: a higher one learns nothing and excludes nothing.
+  ok = ok && !router.learn({8, 1}, 32) && router.route(mav::Address{8, 1}, 0) == 0;
+  ok = ok && router.route(mav::Address{0, 0}, 40) == (a | b) && router.refused() == 0;
   return ok;
 }
 static_assert(router_routes());
@@ -720,7 +724,14 @@ constexpr bool router_table_holds() {
   for (std::uint32_t system = 1; system <= 40; ++system) {
     learned += router.learn({system * 1000, 1}, 1);  // two records each: the table fills up
   }
-  bool ok = learned > 20 && learned < 40 && router.size() <= 63;
+  bool ok = learned > 20 && learned < 40 && router.size() <= 63 && router.refused() == 40 - learned;
+  // Whoever is in the table stays reachable and can be heard again while it is full.
+  ok = ok && router.learn({1000, 1}, 0) && router.route(mav::Address{1000, 1}, 2) == 3;
+  router.tick();
+  for (std::uint32_t system = 1; system <= learned; ++system) {
+    router.learn({system * 1000, 1}, 1);
+  }
+  router.tick();
   for (std::uint32_t system = 1; system <= learned; ++system) {
     ok = ok && router.route(mav::Address{system * 1000, 1}, 0) == 2;
   }
