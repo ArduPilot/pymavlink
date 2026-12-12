@@ -106,8 +106,10 @@ int test_table() {
         const mav::Address target = r.below(8) == 0 ? mav::Address{0, 0} : address();
         const unsigned from = r.below(6);
         if (router.route(target, from) != model.route(target, from) && ++failures <= 10) {
-          std::printf("FAIL step %d: route to (%u, %u) is %#x, model says %#x\n", step, target.system, target.component,
-                      router.route(target, from), model.route(target, from));
+          std::printf("FAIL step %d: route to (%u, %u) is %#x, model says %#x\n", step,
+                      static_cast<unsigned>(target.system), static_cast<unsigned>(target.component),
+                      static_cast<unsigned>(router.route(target, from)),
+                      static_cast<unsigned>(model.route(target, from)));
         }
         break;
       }

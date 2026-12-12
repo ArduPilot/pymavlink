@@ -286,24 +286,27 @@ definitions as the further ones.
 
 On a Ryzen 7 9700X, GCC 16.2, `-O2`, one core:
 
-- Parsing, CRC check and routing of frames in memory: 25 million frames per second.
+- Parsing, CRC check and routing of frames in memory: 22 million frames per second.
   No sockets and no copying to output links are in this figure.
-- Encoding an `ATTITUDE_QUATERNION`: 62 ns. Signing adds about 305 ns with the portable
-  hash and about 100 ns with the SHA instructions.
+- Encoding an `ATTITUDE_QUATERNION`: 24 ns; decoding it: 6 ns. Signing adds about 300 ns
+  with the portable hash and about 105 ns with the SHA instructions.
 - Reading MAVLink 1 as well costs nothing on frames (2 GB of frames per second either
   way). Bytes that are no frame are passed over at 7 GB/s; with MAVLink 2 alone, where one
   start byte is looked for, at 200 GB/s.
 - Sizes on x86-64: `Sender` 24 bytes, `Parser` 336, `Receiver<16>` 632, `Receiver<0>` 384
-  (senders remembered elsewhere), `Router<64>` 1304.
+  (senders remembered elsewhere), `Router<64>` 1304. On a 32-bit ARM: 16, 324, 608, 352
+  and 1292.
 - Including the generated `common.hpp` takes 0.45 s; building the table of all 390 messages
   of `all.xml` takes 2.6 s.
 - Text: JSON for two messages is 8 KiB of code at `-Os`; for all 235 messages of `common`
   through `mav::visit`, 300 KiB including their decoders and name tables.
 
-Built for a T-Head C906 (RV64) and for AArch64, the compile-time tests pass and the CRC and
-SHA-256 tests pass under QEMU. The tests against the C library passed there at an earlier
-state of the code; the others have not been run there. A big-endian build compiles; it has
-never run.
+The tests against the C library, the parser, router, CRC and SHA-256 tests, the fuzz
+harness with 20000 random inputs and the example run on an emulated Cortex-M4F
+(QEMU `mps2-an386`) and on an emulated T-Head C906 (QEMU `virt`), bare metal, without
+failures; the compile-time tests pass for both. Of the router test, the throughput part
+needs 32 MiB and so ran only on the C906. The CRC and SHA-256 tests also pass on AArch64
+under QEMU. A big-endian build compiles; it has never run.
 
 ## Not done
 
@@ -314,7 +317,9 @@ never run.
   call; the test script and CI run it with random inputs under the address and
   undefined-behaviour sanitizers. AFL++ 5.03c, built from source with its GCC plugin, has
   run it once, for four minutes: 138593 runs, no crash, no hang. libFuzzer needs Clang.
-- A Cortex-M measurement: there is no `arm-none-eabi` GCC 16 to hand yet.
+- A run on real hardware. The microcontroller runs above are on emulators, built with a
+  GCC 16.2 compiled for the purpose: no distribution has an `arm-none-eabi` or
+  `riscv64-unknown-elf` GCC 16 yet.
 - Helpers for further sub-protocols; `mav/param.hpp` is the only one.
 - Messages that use `char[N]` for raw bytes (`PARAM_EXT_SET.param_value`) get `chars<N>`
   like text.
