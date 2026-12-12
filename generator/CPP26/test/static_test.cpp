@@ -939,6 +939,16 @@ constexpr bool visit_refuses_an_unknown_message() {
 }
 static_assert(visit_refuses_an_unknown_message());
 
+// A plain function is a sink as well as a lambda.
+constexpr void drop_text(std::string_view) {}
+constexpr bool plain_function_is_a_sink() {
+  mav::to_json(text_heartbeat(), drop_text);
+  mav::to_yaml(text_heartbeat(), drop_text);
+  mav::to_json(text_heartbeat(), &drop_text);
+  return true;
+}
+static_assert(plain_function_is_a_sink());
+
 // Keys and passwords are marked by the generator and stay out of the text unless asked for.
 static_assert(mav::detail::has_annotation<mav::secret_t>(^^SETUP_SIGNING::secret_key) &&
               mav::detail::has_annotation<mav::secret_t>(^^AUTH_KEY::key) &&

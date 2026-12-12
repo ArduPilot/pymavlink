@@ -175,6 +175,17 @@ class TextOut {
   void (*call_)(void*, std::string_view);
 };
 
+// What TextOut points to for a caller's sink: the sink itself, or, for a plain function, which
+// is not an object, a pointer to it.
+template <class Sink>
+constexpr decltype(auto) sink_object(Sink& sink) {
+  if constexpr (std::is_function_v<Sink>) {
+    return &sink;
+  } else {
+    return (sink);
+  }
+}
+
 // Writes one message through a sink. The style is fixed at compile time, so a program that
 // writes JSON carries no code for YAML.
 template <TextStyle Style>
@@ -369,8 +380,9 @@ constexpr std::size_t write_to_span(const M& msg, std::span<char> out, TextOptio
 
 }  // namespace detail
 
-/// A function that takes the text piece by piece: `sink(std::string_view)`. It is called
-/// many times per message, with pieces as small as one character.
+/// A function that takes the text piece by piece: `sink(std::string_view)`, a lambda, a
+/// function object or a plain function. It is called many times per message, with pieces as
+/// small as one character.
 template <class Sink>
 concept TextSink = std::invocable<Sink&, std::string_view>;
 
@@ -378,7 +390,8 @@ concept TextSink = std::invocable<Sink&, std::string_view>;
 /// `{"NAME":{"field":value,...}}`.
 template <Message M, TextSink Sink>
 constexpr void to_json(const M& msg, Sink&& sink, TextOptions options = {}) {
-  detail::TextWriter<detail::TextStyle::json>{detail::TextOut{sink}, options}.message(msg);
+  auto&& object = detail::sink_object(sink);
+  detail::TextWriter<detail::TextStyle::json>{detail::TextOut{object}, options}.message(msg);
 }
 
 /// The same into a buffer. Returns the number of characters written, or 0 if `out` is too
@@ -394,7 +407,8 @@ constexpr std::size_t to_json(const M& msg, std::span<char> out, TextOptions opt
 ///         field: value
 template <Message M, TextSink Sink>
 constexpr void to_yaml(const M& msg, Sink&& sink, TextOptions options = {}) {
-  detail::TextWriter<detail::TextStyle::yaml>{detail::TextOut{sink}, options}.message(msg);
+  auto&& object = detail::sink_object(sink);
+  detail::TextWriter<detail::TextStyle::yaml>{detail::TextOut{object}, options}.message(msg);
 }
 
 /// The same into a buffer. Returns the number of characters written, or 0 if `out` is too
