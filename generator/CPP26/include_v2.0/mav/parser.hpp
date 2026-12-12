@@ -292,13 +292,22 @@ class Parser {
 /// dropped for its signature: `signature` in what is delivered says what was found, and the
 /// caller decides, for example to let some messages through unsigned.
 ///
-/// N is the number of signing senders remembered (see SigningStreams).
+/// N is the number of signing senders remembered (see SigningStreams). Links that use one
+/// key should remember them together, or a frame accepted on one link is accepted again on
+/// the next. Give all their receivers the same SigningStreams then, and make them
+/// `Receiver<0>`, which holds no memory of its own:
+///
+///     mav::SigningStreams<32> streams;
+///     mav::Receiver<0> radio{table, &radio_signing, {}, streams};
+///     mav::Receiver<0> udp{table, &udp_signing, {}, streams};
 template <std::size_t N = 16>
 class Receiver {
  public:
-  /// Without `signing` nothing is checked and `signature` stays at not_checked.
-  constexpr explicit Receiver(Table table, SigningLink* signing = nullptr, ParserOptions options = {})
-      : parser_(table, options), signing_(signing) {}
+  /// Without `signing` nothing is checked and `signature` stays at not_checked. With `shared`
+  /// the senders are remembered there and not in this receiver.
+  constexpr explicit Receiver(Table table, SigningLink* signing = nullptr, ParserOptions options = {},
+                              SigningStreamsRef shared = {})
+      : parser_(table, options), signing_(signing), shared_(shared) {}
 
   /// As Parser::feed().
   template <class OnFrame>
@@ -324,13 +333,14 @@ class Receiver {
   constexpr void deliver(const Received& found, OnFrame& on_frame) {
     Received checked = found;
     if (signing_ != nullptr && found.crc != CrcStatus::bad) {
-      checked.signature = streams_.verify(found.frame, *signing_);
+      checked.signature = shared_ ? shared_.verify(found.frame, *signing_) : streams_.verify(found.frame, *signing_);
     }
     on_frame(checked);
   }
 
   Parser parser_;
   SigningLink* signing_;
+  SigningStreamsRef shared_;
   SigningStreams<N> streams_;
 };
 

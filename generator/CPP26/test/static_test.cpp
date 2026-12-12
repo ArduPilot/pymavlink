@@ -328,8 +328,14 @@ constexpr bool signing_works() {
   ok = ok && streams.verify(encode_signed(heartbeat, late).frame(), receiver) == too_old;
   mav::SigningLink second{test_key(), 4, 100'000'000};
   mav::SigningLink third{test_key(), 5, 100'000'000};
+  mav::SigningLink fourth{test_key(), 6, 100'000'000};
   ok = ok && streams.verify(encode_signed(heartbeat, second).frame(), receiver) == good && streams.size() == 2;
-  ok = ok && streams.verify(encode_signed(heartbeat, third).frame(), receiver) == too_many_senders;
+  // The table is full. The first sender has been silent for over a minute: the third takes
+  // its place, and what the first sent stays refused. The fourth finds nobody to replace.
+  ok = ok && streams.verify(encode_signed(heartbeat, third).frame(), receiver) == good && streams.size() == 2;
+  ok = ok && streams.verify(first.frame(), receiver) == too_old;
+  ok = ok && streams.verify(encode_signed(heartbeat, fourth).frame(), receiver) == too_many_senders;
+  ok = ok && streams.verify(encode_signed(heartbeat, second).frame(), receiver) == good;  // still known
   return ok;
 }
 static_assert(signing_works());
@@ -488,6 +494,33 @@ static_assert(every_cut_gives(stream_of({tunnel, encode(heartbeat)}), {1'000'000
 // searched: this is how a real frame behind a false start is found.
 static_assert(every_cut_gives(stream_of({tunnel}, {std::byte{0}}),
                               {1'023, 0, tunnel_size + 1 - static_cast<std::uint32_t>(smuggled.size)}));
+
+// Links with one key that remember their senders together: a frame accepted on one is a
+// replay on the other. Each on its own would accept it once more.
+constexpr bool receivers_share_senders() {
+  using enum mav::SignatureStatus;
+  mav::SigningLink sender{test_key(), 3, 1000};
+  const Encoded frame = encode_signed(heartbeat, sender);
+  const auto status = [&](auto& receiver) {
+    mav::SignatureStatus seen{};
+    receiver.feed(std::span<const std::byte>(frame.bytes).first(frame.size),
+                  [&](const mav::Received& r) { seen = r.signature; });
+    return seen;
+  };
+  mav::SigningLink radio_link{test_key(), 1, 900};
+  mav::SigningLink udp_link{test_key(), 2, 900};
+  mav::SigningStreams<4> streams;
+  mav::Receiver<0> radio{table, &radio_link, {}, streams};
+  mav::Receiver<0> udp{table, &udp_link, {}, streams};
+  bool ok = status(radio) == good && status(udp) == replayed && status(radio) == replayed && streams.size() == 1;
+
+  mav::SigningLink third_link{test_key(), 4, 900};
+  mav::Receiver<2> alone{table, &third_link};
+  ok = ok && status(alone) == good && status(alone) == replayed;
+  mav::Receiver<0> no_room{table, &third_link};  // nothing shared and no memory of its own
+  return ok && status(no_room) == too_many_senders;
+}
+static_assert(receivers_share_senders());
 
 // A signed frame goes through the parser like any other.
 constexpr bool parser_takes_signed_frames() {

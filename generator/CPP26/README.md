@@ -170,6 +170,12 @@ frames; passing over every such frame blindly, as the C parser does, would cost 
 A parser that is out of step, after noise or a late start, can still find a frame inside
 a payload, like any MAVLink parser: against that only signing helps.
 
+**Signing needs two things from the caller.** The timestamp of every link with a key must
+follow a clock, also on a link that only receives: it is what makes a recorded frame old.
+And links that share a key should share one `SigningStreams`, given to each `Receiver`;
+on their own they would each accept the same frame once. When the memory of senders is
+full, a new sender takes the place of one that was silent for over a minute.
+
 **The router reads addresses only.** `Router::route()` returns a bit mask of links for a
 frame; it does not decode, copy or send. It learns where systems are from the frames it is
 given and forgets them when the caller's `tick()` says they have been silent. Any number
