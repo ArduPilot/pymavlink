@@ -102,7 +102,8 @@ def mav_to_gpx(infilename, outfilename, display_types=None):
 
         if fix < 2 and not args.nofixcheck:
             continue
-        if lat == 0.0 or lon == 0.0:
+        # Keep filtering the all-zero position without dropping either axis.
+        if lat == 0.0 and lon == 0.0:
             continue
 
         if m.get_type() not in display_types:
