@@ -51,3 +51,30 @@ def test_gpx_timestamps_are_utc(tmp_path, zone):
         "2024-01-01T00:30:00Z",
         "2024-01-01T23:30:00Z",
     ]
+
+
+def test_gpx_preserves_positions_with_one_zero_coordinate(tmp_path):
+    log = tmp_path / "track.tlog"
+    positions = [
+        (0, 29, 3),
+        (51, 0, 3),
+        (1, 2, 3),
+        (0, 0, 3),
+        (1, 2, 1),
+    ]
+    with log.open("wb") as output:
+        writer = mavutil.mavlink.MAVLink(output)
+        for timestamp, (lat, lon, fix_type) in enumerate(positions, 1704069000):
+            output.write(struct.pack(">Q", timestamp * 1000000))
+            writer.gps_raw_int_send(
+                0, fix_type, lat * 10**7, lon * 10**7, 1000, 0, 0, 0, 0, 8
+            )
+
+    tool = Path(__file__).resolve().parents[1] / "tools" / "mavtogpx.py"
+    subprocess.run([sys.executable, str(tool), str(log)], check=True, capture_output=True)
+
+    tree = ET.parse(log.with_suffix(".tlog.gpx"))
+    assert [
+        (float(point.attrib["lat"]), float(point.attrib["lon"]))
+        for point in tree.findall(".//{*}trkpt")
+    ] == [(0.0, 29.0), (51.0, 0.0), (1.0, 2.0)]
