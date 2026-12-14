@@ -25,17 +25,16 @@ def mav_to_gpx(infilename, outfilename, display_types=None):
     outf = open(outfilename, mode='w')
 
     def process_packet(timestamp, lat, lon, alt, hdg, v):
-        t = time.gmtime(timestamp)
+        t = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(timestamp))
         outf.write('''<trkpt lat="%s" lon="%s">
   <ele>%s</ele>
   <time>%s</time>
-  <course>%s</course>
-  <speed>%s</speed>
-  <fix>3d</fix>
-</trkpt>
-''' % (lat, lon, alt,
-       time.strftime("%Y-%m-%dT%H:%M:%SZ", t),
-       hdg, v))
+''' % (lat, lon, alt, t))
+        if hdg is not None:
+            outf.write('  <course>%s</course>\n' % hdg)
+        if v is not None:
+            outf.write('  <speed>%s</speed>\n' % v)
+        outf.write('  <fix>3d</fix>\n</trkpt>\n')
 
     def add_header():
         outf.write('''<?xml version="1.0" encoding="UTF-8"?>
@@ -97,6 +96,8 @@ def mav_to_gpx(infilename, outfilename, display_types=None):
             lat = m.Lat
             lon = m.Lng
             alt = m.Alt
+            timestamp = m._timestamp
+            hdg = v = None
         else:
             pass
 
