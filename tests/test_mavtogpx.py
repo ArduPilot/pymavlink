@@ -78,3 +78,37 @@ def test_gpx_preserves_positions_with_one_zero_coordinate(tmp_path):
         (float(point.attrib["lat"]), float(point.attrib["lon"]))
         for point in tree.findall(".//{*}trkpt")
     ] == [(0.0, 29.0), (51.0, 0.0), (1.0, 2.0)]
+
+
+@pytest.mark.parametrize("with_gps", [True, False], ids=["mixed-gps-pos", "pos-only"])
+def test_gpx_uses_pos_timestamp_without_reusing_gps_motion(tmp_path, with_gps):
+    log = tmp_path / "track.log"
+    records = ["FMT, 131, 31, POS, QLLfff, TimeUS,Lat,Lng,Alt,RelHomeAlt,RelOriginAlt"]
+    if with_gps:
+        records.extend([
+            "FMT, 132, 38, GPS, QBIHLLfff, TimeUS,Status,GMS,GWk,Lat,Lng,Alt,Spd,GCrs",
+            "GPS, 1000000, 3, 1000, 2300, 10.0, 20.0, 100.0, 2.0, 90.0",
+        ])
+    records.append("POS, 2000000, 11.0, 21.0, 101.0, 1.0, 1.0")
+    log.write_text("\n".join(records) + "\n", encoding="ascii")
+
+    tool = Path(__file__).resolve().parents[1] / "tools" / "mavtogpx.py"
+    options = [] if with_gps else ["--nofixcheck"]
+    subprocess.run(
+        [sys.executable, str(tool), *options, str(log)], check=True, capture_output=True
+    )
+
+    points = ET.parse(log.with_suffix(".log.gpx")).findall(".//{*}trkpt")
+    assert len(points) == (2 if with_gps else 1)
+    if with_gps:
+        gps = points[0]
+        assert gps.findtext("{*}time") == "2024-02-03T23:59:43Z"
+        assert float(gps.findtext("{*}course")) == 90.0
+        assert float(gps.findtext("{*}speed")) == 2.0
+    pos = points[-1]
+    assert pos.attrib == {"lat": "11.0", "lon": "21.0"}
+    assert pos.findtext("{*}time") == (
+        "2024-02-03T23:59:44Z" if with_gps else "1970-01-01T00:00:02Z"
+    )
+    assert pos.find("{*}course") is None
+    assert pos.find("{*}speed") is None
