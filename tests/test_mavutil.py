@@ -137,7 +137,7 @@ class TestMulticast(unittest.TestCase):
 
 
 class TestDialectIsolation(unittest.TestCase):
-    def test_upgrade_preserves_process_defaults_and_other_link(self):
+    def test_upgrade_promotes_current_global_dialect_and_preserves_other_link(self):
         for global_module, flag in ((common1, None), (mavlink2, "1")):
             with self.subTest(default=global_module.__name__), \
                     mock.patch.dict(os.environ), \
@@ -150,16 +150,15 @@ class TestDialectIsolation(unittest.TestCase):
                 with mock.patch.object(mavutil, "mavlink", minimal1):
                     upgrading = mavutil.mavfile(None, "minimal")
                 other = mavutil.mavfile(None, "other")
-                environment = dict(os.environ)
                 default_dialect = mavutil.current_dialect
                 upgrading.auto_mavlink_version(b"\xfd")
                 self.assertEqual(upgrading.mav.__class__.__module__, "pymavlink.dialects.v20.minimal")
-                self.assertIs(mavutil.mavlink, global_module)
+                self.assertTrue(mavutil.mavlink20())
                 self.assertEqual(mavutil.current_dialect, default_dialect)
-                self.assertEqual(dict(os.environ), environment)
+                self.assertEqual(mavutil.mavlink.__name__, "pymavlink.dialects.v20." + default_dialect)
                 self.assertIs(other.mav.__class__, global_module.MAVLink)
                 default = mavutil.mavfile(None, "new default")
-                self.assertIs(default.mav.__class__, global_module.MAVLink)
+                self.assertIs(default.mav.__class__, mavutil.mavlink.MAVLink)
 
     def test_other_link_gps_home_survives_minimal_upgrade(self):
         with mock.patch.dict(os.environ), \
@@ -177,7 +176,8 @@ class TestDialectIsolation(unittest.TestCase):
             self.assertEqual(common.sysid_state[42].messages["HOME"].lat, 100)
 
     def test_buffered_messages_log_and_callback_once_without_reading(self):
-        mav = mavutil.mavfile(None, "buffered")
+        mav = mavutil.mavtcpin("127.0.0.1:0")
+        self.addCleanup(mav.close)
         encoder = mavlink1.MAVLink(None)
         frames = [encoder.mission_current_encode(seq).pack(encoder) for seq in (11, 12, 13)]
         self.assertEqual(mav.mav.parse_char(b"x" + b"".join(frames)).get_type(), "BAD_DATA")
@@ -198,7 +198,8 @@ class TestDialectIsolation(unittest.TestCase):
 
     def test_buffered_signed_messages_are_verified_once(self):
         with mock.patch.object(mavutil, "mavlink", mavlink2):
-            mav = mavutil.mavfile(None, "signed buffer")
+            mav = mavutil.mavtcpin("127.0.0.1:0")
+        self.addCleanup(mav.close)
         key = bytes(range(32))
         encoder = mavlink2.MAVLink(None)
         encoder.signing.secret_key = key
@@ -237,6 +238,15 @@ class TestDialectIsolation(unittest.TestCase):
 
 
 class TestTCPInput(unittest.TestCase):
+    def setUp(self):
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        for attribute in ("mavlink", "current_dialect", "mavfile_global"):
+            patch = mock.patch.object(mavutil, attribute, getattr(mavutil, attribute))
+            patch.start()
+            self.addCleanup(patch.stop)
+
     def test_eof_returns_to_listener_and_accepts_next_client(self):
         mav = mavutil.mavtcpin("127.0.0.1:0")
         address = mav.listen.getsockname()

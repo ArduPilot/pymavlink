@@ -146,22 +146,24 @@ set_dialect(os.environ['MAVLINK_DIALECT'])
 
 class mavfile_state:
     '''state for a particular system id'''
-    def __init__(self) -> None:
+    def __init__(self, dialect=None) -> None:
+        if dialect is None:
+            dialect = mavlink
         self.messages: dict[str, Any] = { 'MAV' : self }
         self.flightmode: str = "UNKNOWN"
         self.vehicle_type: str = "UNKNOWN"
-        self.mav_type: int = mavlink.MAV_TYPE_FIXED_WING
-        self.mav_autopilot: int = mavlink.MAV_AUTOPILOT_GENERIC
+        self.mav_type: int = dialect.MAV_TYPE_FIXED_WING
+        self.mav_autopilot: int = dialect.MAV_AUTOPILOT_GENERIC
         self.base_mode: int = 0
         self.armed: bool = False # canonical arm state for the vehicle as a whole
 
         try:
-            self.messages['HOME'] = mavlink.MAVLink_gps_raw_int_message(0,0,0,0,0,0,0,0,0,0)
+            self.messages['HOME'] = dialect.MAVLink_gps_raw_int_message(0,0,0,0,0,0,0,0,0,0)
         except AttributeError:
             # may be using a minimal dialect
             pass
         try:
-            mavlink.MAVLink_waypoint_message = mavlink.MAVLink_mission_item_message
+            dialect.MAVLink_waypoint_message = dialect.MAVLink_mission_item_message
         except AttributeError:
             # may be using a minimal dialect
             pass
@@ -187,9 +189,11 @@ class mavfile:
         self.mav_count = 0
         self.param_fetch_start = 0
 
+        self._dialect = mavlink
+
         # state for each sysid
         self.sysid_state = {}
-        self.sysid_state[self.sysid] = mavfile_state()
+        self.sysid_state[self.sysid] = mavfile_state(self._dialect)
 
         # param state for each sysid/compid tuple
         self.param_state = {}
@@ -227,7 +231,7 @@ class mavfile:
     def target_system(self, value):
         self.sysid = value
         if not self.sysid in self.sysid_state:
-            self.sysid_state[self.sysid] = mavfile_state()
+            self.sysid_state[self.sysid] = mavfile_state(self._parser_dialect())
         if self.sysid != self.param_sysid[0]:
             self.param_sysid = (self.sysid, self.param_sysid[1])
             if not self.param_sysid in self.param_state:
@@ -284,6 +288,16 @@ class mavfile:
     def base_mode(self, value):
         setattr(self.sysid_state[self.sysid],'base_mode',value)
     
+    def _parser_dialect(self):
+        # A script subclass may live in __main__; its generated base identifies
+        # the dialect. Also respect callers that replace the parser at runtime.
+        for cls in type(self.mav).__mro__:
+            if cls.__module__.startswith(("pymavlink.dialects.v10.", "pymavlink.dialects.v20.")):
+                module = sys.modules.get(cls.__module__)
+                if module is not None and cls is getattr(module, "MAVLink", None):
+                    return module
+        return self._dialect
+
     def auto_mavlink_version(self, buf):
         '''auto-switch mavlink protocol version'''
         if len(buf) == 0:
@@ -296,7 +310,7 @@ class mavfile:
             return
         self.first_byte = False
         if self.WIRE_PROTOCOL_VERSION != "2.0" and magic == 253:
-            modname = "pymavlink.dialects.v20." + self.mav.__class__.__module__.rsplit(".", 1)[-1]
+            modname = "pymavlink.dialects.v20." + self._parser_dialect().__name__.rsplit(".", 1)[-1]
             try:
                 dialect = importlib.import_module(modname)
             except ModuleNotFoundError as e:
@@ -307,6 +321,11 @@ class mavfile:
                 dialect = importlib.import_module(modname)
         else:
             return
+        # Preserve upstream's process-wide v2 promotion of the current default
+        # dialect, independently of this connection's parser dialect.
+        os.environ['MAVLINK20'] = '1'
+        set_dialect(current_dialect)
+        self._dialect = dialect
         # Preserve signing state and the outgoing sequence across auto-detection.
         signing = self.mav.signing
         robust_parsing = self.mav.robust_parsing
@@ -410,7 +429,7 @@ class mavfile:
 
         if not src_system in self.sysid_state:
             # we've seen a new system
-            self.sysid_state[src_system] = mavfile_state()
+            self.sysid_state[src_system] = mavfile_state(self._parser_dialect())
 
         m_type = msg.get_type()
 
@@ -486,29 +505,30 @@ class mavfile:
         '''message receive routine'''
         self.pre_message()
         while True:
-            # Drain complete buffered packets before recv can accept a new peer.
-            numnew = 0
-            msg = self.mav.parse_char(b"")
-            if msg is None:
-                n = self.mav.bytes_needed()
-                s = self.recv(n)
-                numnew = len(s)
+            n = self.mav.bytes_needed()
+            s = self.recv(n)
+            numnew = len(s)
 
-                if numnew != 0:
-                    if self.logfile_raw:
-                        self.logfile_raw.write(s)
-                    if self.first_byte:
-                        self.auto_mavlink_version(s)
+            if numnew != 0:
+                if self.logfile_raw:
+                    self.logfile_raw.write(s)
+                if self.first_byte:
+                    self.auto_mavlink_version(s)
 
-                msg = self.mav.parse_char(s)
+            # We always call parse_char even if the new string is empty, because the existing message buf might already have some valid packet
+            # we can extract
+            msg = self.mav.parse_char(s)
             if msg:
-                if self.logfile and msg.get_type() != 'BAD_DATA':
+                if self.logfile and  msg.get_type() != 'BAD_DATA' :
                     usec = int(time.time() * 1.0e6) & ~3
                     self.logfile.write(struct.pack('>Q', usec) + msg.get_msgbuf())
                 self.post_message(msg)
                 return msg
-            elif numnew == 0:
-                return None
+            else:
+                # if we failed to parse any messages _and_ no new bytes arrived, return immediately so the client has the option to
+                # timeout
+                if numnew == 0:
+                    return None
 
     def recv_match(self, condition=None, type=None, blocking=False, timeout=None):
         '''recv the next MAVLink message that matches the given condition
@@ -1375,6 +1395,34 @@ class mavtcpin(mavfile):
             self.port.close()
         self.listen.close()
 
+    def recv_msg(self):
+        '''drain this client's parser before accepting another byte stream'''
+        self.pre_message()
+        while True:
+            # Drain complete buffered packets before recv can accept a new peer.
+            numnew = 0
+            msg = self.mav.parse_char(b"")
+            if msg is None:
+                n = self.mav.bytes_needed()
+                s = self.recv(n)
+                numnew = len(s)
+
+                if numnew != 0:
+                    if self.logfile_raw:
+                        self.logfile_raw.write(s)
+                    if self.first_byte:
+                        self.auto_mavlink_version(s)
+
+                msg = self.mav.parse_char(s)
+            if msg:
+                if self.logfile and msg.get_type() != 'BAD_DATA':
+                    usec = int(time.time() * 1.0e6) & ~3
+                    self.logfile.write(struct.pack('>Q', usec) + msg.get_msgbuf())
+                self.post_message(msg)
+                return msg
+            elif numnew == 0:
+                return None
+
     def _close_client(self, port):
         port.close()
         if self.port is port:
@@ -1383,12 +1431,14 @@ class mavtcpin(mavfile):
 
     def recv(self,n=None):
         port = self.port
+        accepted = False
         if port is None:
             try:
                 (port, addr) = self.listen.accept()
             except Exception:
                 return ''
             self.port = port
+            accepted = True
             port.setsockopt(socket.SOL_TCP, socket.TCP_NODELAY, 1)
             port.setblocking(False)
             set_close_on_exec(port.fileno())
@@ -1401,15 +1451,15 @@ class mavtcpin(mavfile):
             self.mav.have_prefix_error = False
             self.first_byte = True
             self.last_seq.clear()
-            if n is not None:
-                n = operator.index(n)
-                # Keep the caller's upper bound, including zero. Let recv reject
-                # integers outside its platform range rather than masking them.
-                if n <= sys.maxsize:
-                    n = min(n, self.mav.bytes_needed())
 
         if n is None:
             n = self.mav.bytes_needed()
+        else:
+            n = operator.index(n)
+        # Keep the caller's upper bound, including zero and socket.recv's
+        # negative/overflow errors, but use fresh framing after an accept.
+        if accepted and n <= sys.maxsize:
+            n = min(n, self.mav.bytes_needed())
         try:
             data = port.recv(n)
         except socket.error as e:
