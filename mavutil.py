@@ -299,6 +299,9 @@ class mavfile:
             set_dialect(current_dialect)
         else:
             return
+        # Preserve signing state and the outgoing sequence across auto-detection.
+        signing = self.mav.signing
+        seq = self.mav.seq
         # switch protocol 
         (callback, callback_args, callback_kwargs) = (self.mav.callback,
                                                       self.mav.callback_args,
@@ -308,6 +311,8 @@ class mavfile:
                                                                      self.mav.send_callback_kwargs)
         self.mav = mavlink.MAVLink(self, srcSystem=self.source_system, srcComponent=self.source_component)
         self.mav.robust_parsing = self.robust_parsing
+        self.mav.signing = signing
+        self.mav.seq = seq
         self.WIRE_PROTOCOL_VERSION = mavlink.WIRE_PROTOCOL_VERSION
         (self.mav.callback, self.mav.callback_args, self.mav.callback_kwargs) = (callback,
                                                                                  callback_args,
@@ -1362,6 +1367,17 @@ class mavtcpin(mavfile):
             self.port.close()
         self.listen.close()
 
+    def _close_client(self):
+        self.port.close()
+        self.port = None
+        self.fd = self.listen.fileno()
+        # Discard framing state only; keep signing, callbacks and dialect.
+        self.mav.buf = bytearray()
+        self.mav.buf_index = 0
+        self.mav.expected_length = mavlink.HEADER_LEN_V1 + 2
+        self.mav.have_prefix_error = False
+        self.first_byte = True
+
     def recv(self,n=None):
         if not self.port:
             try:
@@ -1380,14 +1396,10 @@ class mavtcpin(mavfile):
         except socket.error as e:
             if e.errno in [ errno.EAGAIN, errno.EWOULDBLOCK ]:
                 return ""
-            self.port.close()
-            self.port = None
-            self.fd = self.listen.fileno()
+            self._close_client()
             return ''
         if not data and n != 0:
-            self.port.close()
-            self.port = None
-            self.fd = self.listen.fileno()
+            self._close_client()
         return data
 
     def write(self, buf):
@@ -1397,9 +1409,7 @@ class mavtcpin(mavfile):
             self.port.send(buf)
         except socket.error as e:
             if e.errno in [ errno.EPIPE ]:
-                self.port.close()
-                self.port = None
-                self.fd = self.listen.fileno()
+                self._close_client()
             pass
 
 

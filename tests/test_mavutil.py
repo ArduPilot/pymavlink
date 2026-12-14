@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 # AP_FLAKE8_CLEAN
 
+import errno
 import os
 import socket
 import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 
 from pymavlink import mavutil
+from pymavlink.dialects.v10 import ardupilotmega as mavlink1
+from pymavlink.dialects.v20 import ardupilotmega as mavlink2
 
 
 class TestUnixDomainSocket(unittest.TestCase):
@@ -161,6 +165,119 @@ class TestTCPInput(unittest.TestCase):
             if second_client is not None:
                 second_client.close()
             mav.close()
+
+
+    def test_truncated_frame_does_not_contaminate_next_client(self):
+        for dialect in (mavlink1, mavlink2):
+            encoder = dialect.MAVLink(None, srcSystem=42, srcComponent=1)
+            frame = encoder.heartbeat_encode(2, 3, 0, 17, 4).pack(encoder)
+            for length in range(1, len(frame)):
+                with self.subTest(version=dialect.WIRE_PROTOCOL_VERSION, length=length):
+                    with mock.patch.object(mavutil, "mavlink", dialect):
+                        mav = mavutil.mavtcpin("127.0.0.1:0")
+                    try:
+                        with socket.create_connection(mav.listen.getsockname()) as client:
+                            client.sendall(frame[:length])
+                            self.assertTrue(mav.select(1))
+                            self.assertIsNone(mav.recv_msg())
+                            self.assertGreater(mav.mav.buf_len(), 0)
+                        self.assertTrue(mav.select(1))
+                        self.assertIsNone(mav.recv_msg())
+                        self.assertIsNone(mav.port)
+                        with socket.create_connection(mav.listen.getsockname()) as client:
+                            client.sendall(frame)
+                            self.assertTrue(mav.select(1))
+                            msg = mav.recv_match(blocking=True, timeout=1)
+                            self.assertIsNotNone(msg)
+                            self.assertEqual(msg.get_type(), "HEARTBEAT")
+                            self.assertEqual(msg.custom_mode, 17)
+                    finally:
+                        mav.close()
+
+    def test_protocol_detection_and_configuration_across_reconnects(self):
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(mavutil, "mavlink", mavlink1), \
+                mock.patch.object(mavutil, "current_dialect", "ardupilotmega"):
+            mav = mavutil.mavtcpin("127.0.0.1:0", source_system=71, source_component=72)
+            callback = mock.Mock()
+            send_callback = mock.Mock()
+            mav.mav.set_callback(callback, "received", marker=1)
+            mav.mav.set_send_callback(send_callback, "sent", marker=2)
+            mav.setup_signing(bytes(range(32)), allow_unsigned_callback=lambda *_: True,
+                              initial_timestamp=123456, link_id=3)
+            signing = mav.mav.signing
+            mav.mav.seq = 23
+            try:
+                for dialect in (mavlink1, mavlink2, mavlink1, mavlink2):
+                    with self.subTest(version=dialect.WIRE_PROTOCOL_VERSION):
+                        encoder = dialect.MAVLink(None, srcSystem=42, srcComponent=1)
+                        if dialect is mavlink2:
+                            frame = encoder.statustext_encode(6, b"replacement", 513, 7).pack(encoder)
+                        else:
+                            frame = encoder.statustext_encode(6, b"replacement").pack(encoder)
+                        with socket.create_connection(mav.listen.getsockname()) as client:
+                            client.sendall(frame)
+                            self.assertTrue(mav.select(1))
+                            msg = mav.recv_match(blocking=True, timeout=1)
+                            self.assertIsNotNone(msg)
+                            self.assertEqual(msg.get_type(), "STATUSTEXT")
+                            self.assertEqual(msg.text, "replacement")
+                            if dialect is mavlink2:
+                                self.assertEqual(msg.id, 513)
+                                self.assertEqual(msg.chunk_seq, 7)
+                            parser = mav.mav
+                            self.assertIs(mav.mav.signing, signing)
+                            self.assertEqual(mav.mav.seq, 23)
+                            self.assertEqual((mav.mav.srcSystem, mav.mav.srcComponent), (71, 72))
+                            self.assertEqual(mav.mav.__class__.__module__.rsplit(".", 1)[-1], "ardupilotmega")
+                            self.assertIs(mav.mav.callback, callback)
+                            self.assertEqual(mav.mav.callback_args, ("received",))
+                            self.assertEqual(mav.mav.callback_kwargs, {"marker": 1})
+                            self.assertIs(mav.mav.send_callback, send_callback)
+                            self.assertEqual(mav.mav.send_callback_args, ("sent",))
+                            self.assertEqual(mav.mav.send_callback_kwargs, {"marker": 2})
+                        self.assertTrue(mav.select(1))
+                        self.assertIsNone(mav.recv_msg())
+                        # Dropping a client clears only framing/detection state.
+                        self.assertIs(mav.mav, parser)
+                        self.assertTrue(mav.first_byte)
+                        self.assertEqual(mav.mav.buf_len(), 0)
+                        self.assertEqual(mav.mav.bytes_needed(), 8)
+                self.assertEqual(callback.call_count, 4)
+                self.assertEqual(signing.secret_key, bytes(range(32)))
+                self.assertTrue(signing.sign_outgoing)
+                self.assertEqual(signing.link_id, 3)
+                self.assertEqual(signing.timestamp, 123456)
+                signed = mav.mav.statustext_encode(6, b"signed").pack(mav.mav)
+                verifier = mavlink2.MAVLink(None)
+                verifier.signing.secret_key = bytes(range(32))
+                self.assertEqual(verifier.parse_char(signed).text, "signed")
+                self.assertEqual(verifier.signing.goodsig_count, 1)
+            finally:
+                mav.close()
+
+    def test_socket_error_paths_clear_partial_frame(self):
+        for operation, error in (("recv", errno.ECONNRESET), ("write", errno.EPIPE)):
+            with self.subTest(operation=operation):
+                mav = mavutil.mavtcpin("127.0.0.1:0")
+                try:
+                    mav.mav.parse_char(b"\xfd\x09\x00")
+                    mav.first_byte = False
+                    port = mock.Mock()
+                    getattr(port, "send" if operation == "write" else "recv").side_effect = OSError(error, "disconnected")
+                    mav.port = port
+                    if operation == "write":
+                        mav.write(b"data")
+                    else:
+                        mav.recv()
+                    port.close.assert_called_once()
+                    self.assertIsNone(mav.port)
+                    self.assertEqual(mav.fd, mav.listen.fileno())
+                    self.assertEqual(mav.mav.buf_len(), 0)
+                    self.assertEqual(mav.mav.bytes_needed(), 8)
+                    self.assertTrue(mav.first_byte)
+                finally:
+                    mav.close()
 
 
 if __name__ == '__main__':
