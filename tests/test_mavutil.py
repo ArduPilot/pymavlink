@@ -2,6 +2,8 @@
 # AP_FLAKE8_CLEAN
 
 import errno
+import io
+import struct
 import os
 import socket
 import sys
@@ -14,6 +16,8 @@ from unittest import mock
 from pymavlink import mavutil
 from pymavlink.dialects.v10 import ardupilotmega as mavlink1
 from pymavlink.dialects.v20 import ardupilotmega as mavlink2
+from pymavlink.dialects.v10 import common as common1
+from pymavlink.dialects.v10 import minimal as minimal1
 
 
 class TestUnixDomainSocket(unittest.TestCase):
@@ -132,6 +136,106 @@ class TestMulticast(unittest.TestCase):
             b.close()
 
 
+class TestDialectIsolation(unittest.TestCase):
+    def test_upgrade_preserves_process_defaults_and_other_link(self):
+        for global_module, flag in ((common1, None), (mavlink2, "1")):
+            with self.subTest(default=global_module.__name__), \
+                    mock.patch.dict(os.environ), \
+                    mock.patch.object(mavutil, "mavlink", global_module), \
+                    mock.patch.object(mavutil, "current_dialect", global_module.__name__.rsplit(".", 1)[-1]):
+                if flag is None:
+                    os.environ.pop("MAVLINK20", None)
+                else:
+                    os.environ["MAVLINK20"] = flag
+                with mock.patch.object(mavutil, "mavlink", minimal1):
+                    upgrading = mavutil.mavfile(None, "minimal")
+                other = mavutil.mavfile(None, "other")
+                environment = dict(os.environ)
+                default_dialect = mavutil.current_dialect
+                upgrading.auto_mavlink_version(b"\xfd")
+                self.assertEqual(upgrading.mav.__class__.__module__, "pymavlink.dialects.v20.minimal")
+                self.assertIs(mavutil.mavlink, global_module)
+                self.assertEqual(mavutil.current_dialect, default_dialect)
+                self.assertEqual(dict(os.environ), environment)
+                self.assertIs(other.mav.__class__, global_module.MAVLink)
+                default = mavutil.mavfile(None, "new default")
+                self.assertIs(default.mav.__class__, global_module.MAVLink)
+
+    def test_other_link_gps_home_survives_minimal_upgrade(self):
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(mavutil, "mavlink", common1), \
+                mock.patch.object(mavutil, "current_dialect", "common"):
+            os.environ.pop("MAVLINK20", None)
+            common = mavutil.mavfile(None, "common")
+            with mock.patch.object(mavutil, "mavlink", minimal1):
+                minimal = mavutil.mavfile(None, "minimal")
+            minimal.auto_mavlink_version(b"\xfd")
+            encoder = common1.MAVLink(None, srcSystem=42, srcComponent=1)
+            frame = encoder.gps_raw_int_encode(0, 3, 100, 200, 300, 1, 2, 3, 4, 5).pack(encoder)
+            msg = common.mav.parse_char(frame)
+            common.post_message(msg)
+            self.assertEqual(common.sysid_state[42].messages["HOME"].lat, 100)
+
+    def test_buffered_messages_log_and_callback_once_without_reading(self):
+        mav = mavutil.mavfile(None, "buffered")
+        encoder = mavlink1.MAVLink(None)
+        frames = [encoder.mission_current_encode(seq).pack(encoder) for seq in (11, 12, 13)]
+        self.assertEqual(mav.mav.parse_char(b"x" + b"".join(frames)).get_type(), "BAD_DATA")
+        callback = mock.Mock()
+        hook = mock.Mock()
+        mav.mav.set_callback(callback)
+        mav.message_hooks.append(hook)
+        mav.logfile = io.BytesIO()
+        mav.logfile_raw = io.BytesIO()
+        mav.recv = mock.Mock(side_effect=AssertionError("must drain before reading"))
+        self.assertEqual([mav.recv_msg().seq for _ in frames], [11, 12, 13])
+        self.assertEqual(callback.call_count, 3)
+        self.assertEqual(hook.call_count, 3)
+        self.assertEqual(mav.mav_count, 3)
+        self.assertEqual(mav.logfile_raw.getvalue(), b"")
+        self.assertEqual(len(mav.logfile.getvalue()), sum(len(f) + 8 for f in frames))
+        mav.recv.assert_not_called()
+
+    def test_buffered_signed_messages_are_verified_once(self):
+        with mock.patch.object(mavutil, "mavlink", mavlink2):
+            mav = mavutil.mavfile(None, "signed buffer")
+        key = bytes(range(32))
+        encoder = mavlink2.MAVLink(None)
+        encoder.signing.secret_key = key
+        encoder.signing.sign_outgoing = True
+        encoder.signing.link_id = 3
+        encoder.signing.timestamp = 123456
+        mav.mav.signing.secret_key = key
+        frames = b"".join(encoder.mission_current_encode(seq).pack(encoder) for seq in (11, 12, 13))
+        self.assertEqual(mav.mav.parse_char(b"x" + frames).get_type(), "BAD_DATA")
+        callback = mock.Mock()
+        mav.mav.set_callback(callback)
+        mav.recv = mock.Mock(side_effect=AssertionError("must drain signed data first"))
+        self.assertEqual([mav.recv_msg().seq for _ in range(3)], [11, 12, 13])
+        self.assertEqual(mav.mav.signing.goodsig_count, 3)
+        self.assertEqual(mav.mav.signing.reject_count, 0)
+        self.assertEqual(callback.call_count, 3)
+        self.assertEqual(mav.mav.total_bytes_received, len(frames) + 1)
+
+    def test_timestamped_log_keeps_record_boundaries(self):
+        encoder = mavlink1.MAVLink(None)
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "records.tlog")
+            with open(path, "wb") as out:
+                for seq in (11, 12, 13):
+                    out.write(struct.pack(">Q", seq * 1000000))
+                    out.write(encoder.mission_current_encode(seq).pack(encoder))
+            mav = mavutil.mavlogfile(path)
+            try:
+                for seq in (11, 12, 13):
+                    msg = mav.recv_msg()
+                    self.assertEqual(msg.seq, seq)
+                    self.assertEqual(msg._timestamp, seq)
+                self.assertIsNone(mav.recv_msg())
+            finally:
+                mav.close()
+
+
 class TestTCPInput(unittest.TestCase):
     def test_eof_returns_to_listener_and_accepts_next_client(self):
         mav = mavutil.mavtcpin("127.0.0.1:0")
@@ -166,7 +270,6 @@ class TestTCPInput(unittest.TestCase):
             if second_client is not None:
                 second_client.close()
             mav.close()
-
 
     def test_truncated_frame_does_not_contaminate_next_client(self):
         for dialect in (mavlink1, mavlink2):
@@ -212,6 +315,9 @@ class TestTCPInput(unittest.TestCase):
                               initial_timestamp=123456, link_id=3)
             signing = mav.mav.signing
             mav.mav.seq = 23
+            mav.mav.srcSystem = 91
+            mav.mav.srcComponent = 92
+            mav.mav.robust_parsing = False
             mav.target_system = 11
             mav.target_component = 12
             try:
@@ -236,8 +342,9 @@ class TestTCPInput(unittest.TestCase):
                             self.assertIs(mav.mav.signing, signing)
                             self.assertEqual(mav.mav.seq, 23)
                             self.assertEqual((mav.target_system, mav.target_component), (11, 12))
-                            self.assertEqual((mav.mav.srcSystem, mav.mav.srcComponent), (71, 72))
+                            self.assertEqual((mav.mav.srcSystem, mav.mav.srcComponent), (91, 92))
                             self.assertEqual(mav.mav.__class__.__module__.rsplit(".", 1)[-1], "ardupilotmega")
+                            self.assertFalse(mav.mav.robust_parsing)
                             self.assertIs(mav.mav.callback, callback)
                             self.assertEqual(mav.mav.callback_args, ("received",))
                             self.assertEqual(mav.mav.callback_kwargs, {"marker": 1})
@@ -288,7 +395,6 @@ class TestTCPInput(unittest.TestCase):
                         self.assertTrue(mav.first_byte)
                 finally:
                     mav.close()
-
 
     def test_complete_buffered_frame_is_drained_at_eof(self):
         with mock.patch.object(mavutil, "mavlink", mavlink2):
@@ -348,6 +454,157 @@ class TestTCPInput(unittest.TestCase):
             self.assertEqual(mav.mav_loss, 0)
         finally:
             mav.close()
+
+    def test_truncated_burst_then_queued_third_client(self):
+        for dialect, prefix in ((mavlink1, 8), (mavlink2, 3)):
+            with self.subTest(version=dialect.WIRE_PROTOCOL_VERSION), \
+                    mock.patch.object(mavutil, "mavlink", dialect):
+                mav = mavutil.mavtcpin("127.0.0.1:0")
+                clients = []
+                encoder = dialect.MAVLink(None, srcSystem=42, srcComponent=1)
+                try:
+                    first = socket.create_connection(mav.listen.getsockname())
+                    clients.append(first)
+                    frame = (encoder.statustext_encode(6, b"x" * 50, 513, 7) if dialect is mavlink2
+                             else encoder.statustext_encode(6, b"x" * 50)).pack(encoder)
+                    first.sendall(frame[:prefix])
+                    deadline = time.monotonic() + 1
+                    while mav.mav.buf_len() < prefix and time.monotonic() < deadline:
+                        self.assertIsNone(mav.recv_msg())
+                        mav.select(0.01)
+                    self.assertEqual(mav.mav.buf_len(), prefix)
+                    first.close()
+                    self.assertTrue(mav.select(1))
+                    self.assertIsNone(mav.recv_msg())
+                    second = socket.create_connection(mav.listen.getsockname())
+                    clients.append(second)
+                    second.sendall(b"".join(encoder.heartbeat_encode(2, 3, 0, seq, 4).pack(encoder)
+                                            for seq in (11, 12, 13)))
+                    second.shutdown(socket.SHUT_WR)
+                    msg = mav.recv_match(blocking=True, timeout=1)
+                    self.assertEqual(msg.custom_mode, 11)
+                    self.assertEqual(mav.mav.buf_len(), 0)
+                    third = socket.create_connection(mav.listen.getsockname())
+                    clients.append(third)
+                    third.sendall(encoder.heartbeat_encode(2, 3, 0, 14, 4).pack(encoder))
+                    self.assertEqual([mav.recv_match(blocking=True, timeout=1).custom_mode
+                                      for _ in range(3)], [12, 13, 14])
+                finally:
+                    for client in clients:
+                        client.close()
+                    mav.close()
+
+    def test_raw_buffer_is_drained_before_queued_replacement(self):
+        mav = mavutil.mavtcpin("127.0.0.1:0")
+        clients = []
+        try:
+            first = socket.create_connection(mav.listen.getsockname())
+            clients.append(first)
+            mav.recv(0)
+            encoder = mavlink1.MAVLink(None)
+            frames = b"".join(encoder.mission_current_encode(seq).pack(encoder) for seq in (11, 12, 13))
+            first.sendall(b"x" + frames)
+            self.assertTrue(mav.select(1))
+            data = mav.recv(4096)
+            self.assertEqual(mav.mav.parse_char(data).get_type(), "BAD_DATA")
+            first.close()
+            second = socket.create_connection(mav.listen.getsockname())
+            clients.append(second)
+            second.sendall(encoder.mission_current_encode(14).pack(encoder))
+            self.assertEqual([mav.recv_match(blocking=True, timeout=1).seq for _ in range(4)], [11, 12, 13, 14])
+        finally:
+            for client in clients:
+                client.close()
+            mav.close()
+
+    def test_recv_argument_contract_on_accept(self):
+        class Index:
+            def __index__(self):
+                return 3
+
+        for n, error in ((None, None), (0, None), (1, None), (1024, None), (Index(), None),
+                         (512.0, TypeError), (-1, ValueError), (sys.maxsize + 1, OverflowError)):
+            with self.subTest(n=n):
+                mav = mavutil.mavtcpin("127.0.0.1:0")
+                try:
+                    with socket.create_connection(mav.listen.getsockname()) as client:
+                        client.sendall(b"x" * 32)
+                        self.assertTrue(mav.select(1))
+                        if error:
+                            with self.assertRaises(error):
+                                mav.recv(n)
+                        else:
+                            data = mav.recv(n)
+                            if n == 0:
+                                self.assertEqual(data, b"")
+                            else:
+                                self.assertGreater(len(data), 0)
+                                self.assertLessEqual(len(data), 8 if n is None else n.__index__())
+                            self.assertIsNotNone(mav.port)
+                finally:
+                    mav.close()
+
+    def test_delayed_old_epipe_does_not_close_replacement(self):
+        for reset in (False, True):
+            with self.subTest(reset=reset):
+                mav = mavutil.mavtcpin("127.0.0.1:0")
+                clients = []
+                entered = threading.Event()
+                resume = threading.Event()
+                errors = []
+                writer = None
+                try:
+                    first = socket.create_connection(mav.listen.getsockname())
+                    clients.append(first)
+                    mav.recv(0)
+                    old_port = mav.port
+                    wrapped = mock.Mock(wraps=old_port)
+
+                    def delayed_send(_):
+                        entered.set()
+                        if not resume.wait(2):
+                            raise AssertionError("writer not resumed")
+                        raise OSError(errno.EPIPE, "old client")
+
+                    wrapped.send.side_effect = delayed_send
+                    if reset:
+                        wrapped.recv.side_effect = OSError(errno.ECONNRESET, "old client")
+                    mav.port = wrapped
+
+                    def write():
+                        try:
+                            mav.write(b"old")
+                        except Exception as error:
+                            errors.append(error)
+
+                    writer = threading.Thread(target=write)
+                    writer.start()
+                    self.assertTrue(entered.wait(1))
+                    first.shutdown(socket.SHUT_WR)
+                    self.assertTrue(mav.select(1))
+                    mav.recv()
+                    self.assertIsNone(mav.port)
+                    second = socket.create_connection(mav.listen.getsockname())
+                    clients.append(second)
+                    mav.recv(0)
+                    replacement = mav.port
+                    self.assertIsNotNone(replacement)
+                    resume.set()
+                    writer.join(2)
+                    self.assertFalse(writer.is_alive())
+                    self.assertEqual(errors, [])
+                    self.assertIs(mav.port, replacement)
+                    self.assertGreaterEqual(replacement.fileno(), 0)
+                    encoder = mavlink2.MAVLink(None)
+                    second.sendall(encoder.heartbeat_encode(2, 3, 0, 17, 4).pack(encoder))
+                    self.assertEqual(mav.recv_match(blocking=True, timeout=1).custom_mode, 17)
+                finally:
+                    resume.set()
+                    if writer:
+                        writer.join(2)
+                    for client in clients:
+                        client.close()
+                    mav.close()
 
 
 if __name__ == '__main__':

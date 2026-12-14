@@ -9,6 +9,8 @@ from __future__ import annotations
 import socket, math, struct, time, os, fnmatch, array, sys, errno
 import select
 import copy
+import importlib
+import operator
 import json
 import re
 import platform
@@ -294,13 +296,20 @@ class mavfile:
             return
         self.first_byte = False
         if self.WIRE_PROTOCOL_VERSION != "2.0" and magic == 253:
-            self.WIRE_PROTOCOL_VERSION = "2.0"
-            os.environ['MAVLINK20'] = '1'
-            set_dialect(self.mav.__class__.__module__.rsplit(".", 1)[-1])
+            modname = "pymavlink.dialects.v20." + self.mav.__class__.__module__.rsplit(".", 1)[-1]
+            try:
+                dialect = importlib.import_module(modname)
+            except ModuleNotFoundError as e:
+                if e.name != modname:
+                    raise
+                from .generator.mavgen import mavgen_python_dialect
+                mavgen_python_dialect(modname.rsplit(".", 1)[-1], "2.0")
+                dialect = importlib.import_module(modname)
         else:
             return
         # Preserve signing state and the outgoing sequence across auto-detection.
         signing = self.mav.signing
+        robust_parsing = self.mav.robust_parsing
         seq = self.mav.seq
         # switch protocol 
         (callback, callback_args, callback_kwargs) = (self.mav.callback,
@@ -309,11 +318,11 @@ class mavfile:
         (send_callback, send_callback_args, send_callback_kwargs) = (self.mav.send_callback,
                                                                      self.mav.send_callback_args,
                                                                      self.mav.send_callback_kwargs)
-        self.mav = mavlink.MAVLink(self, srcSystem=self.source_system, srcComponent=self.source_component)
-        self.mav.robust_parsing = self.robust_parsing
+        self.mav = dialect.MAVLink(self, srcSystem=self.mav.srcSystem, srcComponent=self.mav.srcComponent)
+        self.mav.robust_parsing = robust_parsing
         self.mav.signing = signing
         self.mav.seq = seq
-        self.WIRE_PROTOCOL_VERSION = mavlink.WIRE_PROTOCOL_VERSION
+        self.WIRE_PROTOCOL_VERSION = dialect.WIRE_PROTOCOL_VERSION
         (self.mav.callback, self.mav.callback_args, self.mav.callback_kwargs) = (callback,
                                                                                  callback_args,
                                                                                  callback_kwargs)
@@ -477,31 +486,30 @@ class mavfile:
         '''message receive routine'''
         self.pre_message()
         while True:
-            n = self.mav.bytes_needed()
-            s = self.recv(n)
-            numnew = len(s)
+            # Drain complete buffered packets before recv can accept a new peer.
+            numnew = 0
+            msg = self.mav.parse_char(b"")
+            if msg is None:
+                n = self.mav.bytes_needed()
+                s = self.recv(n)
+                numnew = len(s)
 
-            if numnew != 0:
-                if self.logfile_raw:
-                    self.logfile_raw.write(s)
-                if self.first_byte:
-                    self.auto_mavlink_version(s)
+                if numnew != 0:
+                    if self.logfile_raw:
+                        self.logfile_raw.write(s)
+                    if self.first_byte:
+                        self.auto_mavlink_version(s)
 
-            # We always call parse_char even if the new string is empty, because the existing message buf might already have some valid packet
-            # we can extract
-            msg = self.mav.parse_char(s)
+                msg = self.mav.parse_char(s)
             if msg:
-                if self.logfile and  msg.get_type() != 'BAD_DATA' :
+                if self.logfile and msg.get_type() != 'BAD_DATA':
                     usec = int(time.time() * 1.0e6) & ~3
                     self.logfile.write(struct.pack('>Q', usec) + msg.get_msgbuf())
                 self.post_message(msg)
                 return msg
-            else:
-                # if we failed to parse any messages _and_ no new bytes arrived, return immediately so the client has the option to
-                # timeout
-                if numnew == 0:
-                    return None
-                
+            elif numnew == 0:
+                return None
+
     def recv_match(self, condition=None, type=None, blocking=False, timeout=None):
         '''recv the next MAVLink message that matches the given condition
         type can be a string or a list of strings'''
@@ -1367,21 +1375,24 @@ class mavtcpin(mavfile):
             self.port.close()
         self.listen.close()
 
-    def _close_client(self):
-        self.port.close()
-        self.port = None
-        self.fd = self.listen.fileno()
+    def _close_client(self, port):
+        port.close()
+        if self.port is port:
+            self.port = None
+            self.fd = self.listen.fileno()
 
     def recv(self,n=None):
-        if not self.port:
+        port = self.port
+        if port is None:
             try:
-                (self.port, addr) = self.listen.accept()
+                (port, addr) = self.listen.accept()
             except Exception:
                 return ''
-            self.port.setsockopt(socket.SOL_TCP, socket.TCP_NODELAY, 1) 
-            self.port.setblocking(False)
-            set_close_on_exec(self.port.fileno())
-            self.fd = self.port.fileno()
+            self.port = port
+            port.setsockopt(socket.SOL_TCP, socket.TCP_NODELAY, 1)
+            port.setblocking(False)
+            set_close_on_exec(port.fileno())
+            self.fd = port.fileno()
             # Start a new byte stream without replacing configured parser state.
             # Reset here so recv_msg can drain complete old-client frames at EOF.
             self.mav.buf = bytearray()
@@ -1390,28 +1401,35 @@ class mavtcpin(mavfile):
             self.mav.have_prefix_error = False
             self.first_byte = True
             self.last_seq.clear()
+            if n is not None:
+                n = operator.index(n)
+                # Keep the caller's upper bound, including zero. Let recv reject
+                # integers outside its platform range rather than masking them.
+                if n <= sys.maxsize:
+                    n = min(n, self.mav.bytes_needed())
 
         if n is None:
             n = self.mav.bytes_needed()
         try:
-            data = self.port.recv(n)
+            data = port.recv(n)
         except socket.error as e:
             if e.errno in [ errno.EAGAIN, errno.EWOULDBLOCK ]:
                 return ""
-            self._close_client()
+            self._close_client(port)
             return ''
         if not data and n != 0:
-            self._close_client()
+            self._close_client(port)
         return data
 
     def write(self, buf):
-        if self.port is None:
+        port = self.port
+        if port is None:
             return
         try:
-            self.port.send(buf)
+            port.send(buf)
         except socket.error as e:
             if e.errno in [ errno.EPIPE ]:
-                self._close_client()
+                self._close_client(port)
             pass
 
 
