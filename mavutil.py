@@ -296,7 +296,7 @@ class mavfile:
         if self.WIRE_PROTOCOL_VERSION != "2.0" and magic == 253:
             self.WIRE_PROTOCOL_VERSION = "2.0"
             os.environ['MAVLINK20'] = '1'
-            set_dialect(current_dialect)
+            set_dialect(self.mav.__class__.__module__.rsplit(".", 1)[-1])
         else:
             return
         # Preserve signing state and the outgoing sequence across auto-detection.
@@ -1371,12 +1371,6 @@ class mavtcpin(mavfile):
         self.port.close()
         self.port = None
         self.fd = self.listen.fileno()
-        # Discard framing state only; keep signing, callbacks and dialect.
-        self.mav.buf = bytearray()
-        self.mav.buf_index = 0
-        self.mav.expected_length = mavlink.HEADER_LEN_V1 + 2
-        self.mav.have_prefix_error = False
-        self.first_byte = True
 
     def recv(self,n=None):
         if not self.port:
@@ -1388,6 +1382,14 @@ class mavtcpin(mavfile):
             self.port.setblocking(False)
             set_close_on_exec(self.port.fileno())
             self.fd = self.port.fileno()
+            # Start a new byte stream without replacing configured parser state.
+            # Reset here so recv_msg can drain complete old-client frames at EOF.
+            self.mav.buf = bytearray()
+            self.mav.buf_index = 0
+            self.mav.expected_length = mavlink.HEADER_LEN_V1 + 2
+            self.mav.have_prefix_error = False
+            self.first_byte = True
+            self.last_seq.clear()
 
         if n is None:
             n = self.mav.bytes_needed()

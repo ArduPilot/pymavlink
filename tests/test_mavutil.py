@@ -7,6 +7,7 @@ import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -179,8 +180,12 @@ class TestTCPInput(unittest.TestCase):
                         with socket.create_connection(mav.listen.getsockname()) as client:
                             client.sendall(frame[:length])
                             self.assertTrue(mav.select(1))
-                            self.assertIsNone(mav.recv_msg())
-                            self.assertGreater(mav.mav.buf_len(), 0)
+                            deadline = time.monotonic() + 1
+                            while mav.mav.buf_len() < length and time.monotonic() < deadline:
+                                self.assertIsNone(mav.recv_msg())
+                                if mav.mav.buf_len() < length:
+                                    mav.select(0.01)
+                            self.assertEqual(mav.mav.buf_len(), length)
                         self.assertTrue(mav.select(1))
                         self.assertIsNone(mav.recv_msg())
                         self.assertIsNone(mav.port)
@@ -207,6 +212,8 @@ class TestTCPInput(unittest.TestCase):
                               initial_timestamp=123456, link_id=3)
             signing = mav.mav.signing
             mav.mav.seq = 23
+            mav.target_system = 11
+            mav.target_component = 12
             try:
                 for dialect in (mavlink1, mavlink2, mavlink1, mavlink2):
                     with self.subTest(version=dialect.WIRE_PROTOCOL_VERSION):
@@ -228,6 +235,7 @@ class TestTCPInput(unittest.TestCase):
                             parser = mav.mav
                             self.assertIs(mav.mav.signing, signing)
                             self.assertEqual(mav.mav.seq, 23)
+                            self.assertEqual((mav.target_system, mav.target_component), (11, 12))
                             self.assertEqual((mav.mav.srcSystem, mav.mav.srcComponent), (71, 72))
                             self.assertEqual(mav.mav.__class__.__module__.rsplit(".", 1)[-1], "ardupilotmega")
                             self.assertIs(mav.mav.callback, callback)
@@ -240,9 +248,6 @@ class TestTCPInput(unittest.TestCase):
                         self.assertIsNone(mav.recv_msg())
                         # Dropping a client clears only framing/detection state.
                         self.assertIs(mav.mav, parser)
-                        self.assertTrue(mav.first_byte)
-                        self.assertEqual(mav.mav.buf_len(), 0)
-                        self.assertEqual(mav.mav.bytes_needed(), 8)
                 self.assertEqual(callback.call_count, 4)
                 self.assertEqual(signing.secret_key, bytes(range(32)))
                 self.assertTrue(signing.sign_outgoing)
@@ -273,11 +278,76 @@ class TestTCPInput(unittest.TestCase):
                     port.close.assert_called_once()
                     self.assertIsNone(mav.port)
                     self.assertEqual(mav.fd, mav.listen.fileno())
-                    self.assertEqual(mav.mav.buf_len(), 0)
-                    self.assertEqual(mav.mav.bytes_needed(), 8)
-                    self.assertTrue(mav.first_byte)
+                    # Complete old-client packets must remain drainable until
+                    # the next accept, where framing is reset.
+                    with socket.create_connection(mav.listen.getsockname()):
+                        self.assertTrue(mav.select(1))
+                        mav.recv()
+                        self.assertEqual(mav.mav.buf_len(), 0)
+                        self.assertEqual(mav.mav.bytes_needed(), 8)
+                        self.assertTrue(mav.first_byte)
                 finally:
                     mav.close()
+
+
+    def test_complete_buffered_frame_is_drained_at_eof(self):
+        with mock.patch.object(mavutil, "mavlink", mavlink2):
+            mav = mavutil.mavtcpin("127.0.0.1:0")
+        try:
+            encoder = mavlink2.MAVLink(None)
+            with socket.create_connection(mav.listen.getsockname()) as client:
+                client.sendall(encoder.heartbeat_encode(2, 3, 0, 0, 4).pack(encoder))
+                self.assertEqual(mav.recv_match(blocking=True, timeout=1).get_type(), "HEARTBEAT")
+                encoder = mavlink1.MAVLink(None)
+                client.sendall(b"x" + encoder.mission_current_encode(17).pack(encoder))
+                client.shutdown(socket.SHUT_WR)
+                msg = mav.recv_match(blocking=True, timeout=1)
+                self.assertIsNotNone(msg)
+                self.assertEqual(msg.get_type(), "BAD_DATA")
+                msg = mav.recv_match(blocking=True, timeout=1)
+                self.assertIsNotNone(msg)
+                self.assertEqual(msg.get_type(), "MISSION_CURRENT")
+                self.assertEqual(msg.seq, 17)
+        finally:
+            mav.close()
+
+    def test_replacement_uses_listener_dialect(self):
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(mavutil, "mavlink", mavlink1), \
+                mock.patch.object(mavutil, "current_dialect", "ardupilotmega"):
+            mav = mavutil.mavtcpin("127.0.0.1:0")
+            try:
+                for dialect in (mavlink1, mavlink2):
+                    encoder = dialect.MAVLink(None)
+                    with socket.create_connection(mav.listen.getsockname()) as client:
+                        client.sendall(encoder.ahrs2_encode(0.1, 0.2, 0.3, 4, 5, 6).pack(encoder))
+                        msg = mav.recv_match(blocking=True, timeout=1)
+                        self.assertIsNotNone(msg)
+                        self.assertEqual(msg.get_type(), "AHRS2")
+                        self.assertEqual((msg.lat, msg.lng), (5, 6))
+                    self.assertTrue(mav.select(1))
+                    self.assertIsNone(mav.recv_msg())
+                    # Opening another dialect must not change this listener.
+                    mavutil.set_dialect("minimal")
+            finally:
+                mav.close()
+
+    def test_replacement_starts_a_new_receive_sequence(self):
+        mav = mavutil.mavtcpin("127.0.0.1:0")
+        try:
+            for _ in range(3):
+                encoder = mavlink2.MAVLink(None, srcSystem=42, srcComponent=1)
+                with socket.create_connection(mav.listen.getsockname()) as client:
+                    client.sendall(encoder.heartbeat_encode(2, 3, 0, 0, 4).pack(encoder))
+                    msg = mav.recv_match(blocking=True, timeout=1)
+                    self.assertIsNotNone(msg)
+                    self.assertEqual(msg.get_type(), "HEARTBEAT")
+                self.assertTrue(mav.select(1))
+                self.assertIsNone(mav.recv_msg())
+            self.assertEqual(mav.mav_count, 3)
+            self.assertEqual(mav.mav_loss, 0)
+        finally:
+            mav.close()
 
 
 if __name__ == '__main__':
