@@ -288,7 +288,7 @@ class mavfile:
     def base_mode(self, value):
         setattr(self.sysid_state[self.sysid],'base_mode',value)
     
-    def _parser_dialect(self):
+    def _parser_dialect(self, use_global_fallback=True):
         # A script subclass may live in __main__; its generated base identifies
         # the dialect. Also respect callers that replace the parser at runtime.
         for cls in type(self.mav).__mro__:
@@ -296,7 +296,8 @@ class mavfile:
                 module = sys.modules.get(cls.__module__)
                 if module is not None and cls is getattr(module, "MAVLink", None):
                     return module
-        return self._dialect
+        # External parsers retain upstream's current-global state fallback.
+        return mavlink if use_global_fallback else None
 
     def auto_mavlink_version(self, buf):
         '''auto-switch mavlink protocol version'''
@@ -310,14 +311,21 @@ class mavfile:
             return
         self.first_byte = False
         if self.WIRE_PROTOCOL_VERSION != "2.0" and magic == 253:
-            modname = "pymavlink.dialects.v20." + self._parser_dialect().__name__.rsplit(".", 1)[-1]
+            dialect_name = current_dialect
+            parser_dialect = self._parser_dialect(use_global_fallback=False)
+            if parser_dialect is not None:
+                for prefix in ("pymavlink.dialects.v10.", "pymavlink.dialects.v20."):
+                    if parser_dialect.__name__.startswith(prefix):
+                        dialect_name = parser_dialect.__name__[len(prefix):]
+                        break
+            modname = "pymavlink.dialects.v20." + dialect_name
             try:
                 dialect = importlib.import_module(modname)
             except ModuleNotFoundError as e:
                 if e.name != modname:
                     raise
                 from .generator.mavgen import mavgen_python_dialect
-                mavgen_python_dialect(modname.rsplit(".", 1)[-1], "2.0")
+                mavgen_python_dialect(dialect_name, "2.0")
                 dialect = importlib.import_module(modname)
         else:
             return

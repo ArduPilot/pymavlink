@@ -514,9 +514,14 @@ class TestTCPInput(unittest.TestCase):
             encoder = mavlink1.MAVLink(None)
             frames = b"".join(encoder.mission_current_encode(seq).pack(encoder) for seq in (11, 12, 13))
             first.sendall(b"x" + frames)
-            self.assertTrue(mav.select(1))
-            data = mav.recv(4096)
+            data = bytearray()
+            deadline = time.monotonic() + 1
+            while len(data) < len(frames) + 1 and time.monotonic() < deadline:
+                self.assertTrue(mav.select(max(0, deadline - time.monotonic())))
+                data.extend(mav.recv(4096))
+            self.assertEqual(data, b"x" + frames)
             self.assertEqual(mav.mav.parse_char(data).get_type(), "BAD_DATA")
+            self.assertEqual(mav.mav.buf_len(), len(frames))
             first.close()
             second = socket.create_connection(mav.listen.getsockname())
             clients.append(second)
@@ -548,6 +553,10 @@ class TestTCPInput(unittest.TestCase):
                             if n == 0:
                                 self.assertEqual(data, b"")
                             else:
+                                deadline = time.monotonic() + 1
+                                while not data and time.monotonic() < deadline:
+                                    mav.select(max(0, deadline - time.monotonic()))
+                                    data = mav.recv(n)
                                 self.assertGreater(len(data), 0)
                                 self.assertLessEqual(len(data), 8 if n is None else n.__index__())
                             self.assertIsNotNone(mav.port)

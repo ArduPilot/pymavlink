@@ -2,12 +2,16 @@
 # AP_FLAKE8_CLEAN
 
 import importlib
+import importlib.util
+import contextlib
 import os
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import time
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -35,6 +39,110 @@ class TestMavutilCompatibility(unittest.TestCase):
     @staticmethod
     def module(version, dialect="common"):
         return importlib.import_module("pymavlink.dialects.v%s.%s" % (version, dialect))
+
+    @contextlib.contextmanager
+    def nested_modules(self, suffix):
+        modules = {}
+        with contextlib.ExitStack() as stack:
+            for version in ("10", "20"):
+                parent = importlib.import_module("pymavlink.dialects.v" + version)
+                for part in suffix.split(".")[:-1]:
+                    package = types.ModuleType(parent.__name__ + "." + part)
+                    package.__path__ = []
+                    modules[package.__name__] = package
+                    stack.enter_context(mock.patch.object(parent, part, package, create=True))
+                    parent = package
+                name = "pymavlink.dialects.v" + version + "." + suffix
+                spec = importlib.util.spec_from_file_location(name, self.module(version, "ardupilotmega").__file__)
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
+                modules[name] = module
+                stack.enter_context(mock.patch.object(parent, suffix.split(".")[-1], module, create=True))
+            stack.enter_context(mock.patch.dict(sys.modules, modules))
+            yield modules
+
+    def test_nested_dialect_upgrade_keeps_full_suffix(self):
+        for suffix in ("vendor.common", "vendor.labflight", "vendor.deep.common"):
+            for other_default in (False, True):
+                with self.subTest(suffix=suffix, other_default=other_default), self.nested_modules(suffix) as modules:
+                    self.configure(False, suffix)
+                    link = mavutil.mavfile(None, "nested")
+                    if other_default:
+                        mavutil.set_dialect("common")
+                    encoder = self.module("20", "ardupilotmega").MAVLink(None)
+                    packet = encoder.ahrs2_encode(0.1, 0.2, 0.3, 4, 5, 6).pack(encoder)
+                    link.recv = mock.Mock(side_effect=[packet, b""])
+                    message = link.recv_msg()
+                    self.assertEqual(message.get_type(), "AHRS2")
+                    self.assertEqual((message.lat, message.lng), (5, 6))
+                    self.assertIs(link.mav.__class__, modules["pymavlink.dialects.v20." + suffix].MAVLink)
+                    self.assertTrue(mavutil.mavlink20())
+                    self.assertEqual(mavutil.current_dialect, "common" if other_default else suffix)
+
+    def test_external_dialect_upgrade_uses_current_default(self):
+        for default in ("common", "ardupilotmega"):
+            for initial_v2 in (False, True):
+                for wire_version in ("10", "20"):
+                    for replace_parser in (False, True):
+                        with self.subTest(default=default, initial_v2=initial_v2,
+                                          wire=wire_version, replace_parser=replace_parser):
+                            self.configure(initial_v2, "minimal" if replace_parser else default)
+                            spec = importlib.util.spec_from_file_location(
+                                "external_dialect", self.module("20" if initial_v2 else "10", "ardupilotmega").__file__)
+                            external = importlib.util.module_from_spec(spec)
+                            spec.loader.exec_module(external)
+                            if replace_parser:
+                                link = mavutil.mavfile(None, "runtime external")
+                                link.mav = external.MAVLink(link)
+                                mavutil.set_dialect(default)
+                            else:
+                                self.configure(initial_v2, default)
+                                with mock.patch.object(mavutil, "mavlink", external):
+                                    link = mavutil.mavfile(None, "external")
+                            signing = link.mav.signing
+                            signed = wire_version == "20"
+                            if signed:
+                                signing.secret_key = bytes(range(32))
+                            link.mav.srcSystem, link.mav.srcComponent = 91, 92
+                            link.target_system = 77
+                            callback = mock.Mock()
+                            link.mav.set_callback(callback, "external", marker=1)
+                            encoder = self.module(wire_version).MAVLink(None, srcSystem=77, srcComponent=1)
+                            if signed:
+                                encoder.signing.secret_key = signing.secret_key
+                                encoder.signing.sign_outgoing = True
+                                encoder.signing.timestamp = 123456
+                            packet = encoder.gps_raw_int_encode(0, 3, 100, 200, 300, 1, 2, 3, 4, 5).pack(encoder)
+                            link.recv = mock.Mock(side_effect=[packet, b""])
+                            self.assertEqual(link.recv_msg().get_type(), "GPS_RAW_INT")
+                            self.assertEqual(link.sysid_state[77].messages["HOME"].lat, 100)
+                            upgraded = not initial_v2 and wire_version == "20"
+                            expected = self.module("20", default).MAVLink if upgraded else external.MAVLink
+                            self.assertIs(link.mav.__class__, expected)
+                            self.assertEqual((link.mav.srcSystem, link.mav.srcComponent), (91, 92))
+                            self.assertIs(link.mav.signing, signing)
+                            self.assertEqual(signing.goodsig_count, int(signed))
+                            self.assertIs(link.mav.callback, callback)
+                            self.assertEqual(link.mav.callback_args, ("external",))
+                            self.assertEqual(link.mav.callback_kwargs, {"marker": 1})
+                            callback.assert_called_once()
+                            self.assertEqual(mavutil.current_dialect, default)
+                            self.assertEqual(mavutil.mavlink20(), initial_v2 or wire_version == "20")
+
+    def test_missing_nested_v20_generation_keeps_full_suffix(self):
+        from pymavlink.generator import mavgen
+
+        with self.nested_modules("vendor.labflight") as modules:
+            self.configure(False)
+            with mock.patch.object(mavutil, "mavlink", modules["pymavlink.dialects.v10.vendor.labflight"]):
+                link = mavutil.mavfile(None, "generate nested")
+            name = "pymavlink.dialects.v20.vendor.labflight"
+            with mock.patch.object(importlib, "import_module",
+                                   side_effect=[ModuleNotFoundError(name=name), modules[name]]), \
+                    mock.patch.object(mavgen, "mavgen_python_dialect") as generate:
+                link.auto_mavlink_version(b"\xfd")
+            generate.assert_called_once_with("vendor.labflight", "2.0")
+            self.assertIs(link.mav.__class__, modules[name].MAVLink)
 
     def test_global_v2_promotion_loaders_and_signed_global_message(self):
         for version2 in (False, True):
@@ -181,12 +289,22 @@ class TestMavutilCompatibility(unittest.TestCase):
                             else:
                                 data = link.recv(value)
                                 upper = 8 if value is None else value.__index__()
+                                deadline = time.monotonic() + 1
+                                while upper > 0 and not data and time.monotonic() < deadline:
+                                    link.select(max(0, deadline - time.monotonic()))
+                                    data = link.recv(value)
+                                if upper > 0:
+                                    self.assertGreater(len(data), 0)
                                 self.assertLessEqual(len(data), upper)
                                 self.assertIsNotNone(link.port)
                                 self.assertGreaterEqual(link.port.fileno(), 0)
                                 if upper == 0:
                                     self.assertEqual(data, b"")
-                                    self.assertGreater(len(link.recv(1)), 0)
+                                    data = link.recv(1)
+                                    while not data and time.monotonic() < deadline:
+                                        link.select(max(0, deadline - time.monotonic()))
+                                        data = link.recv(1)
+                                    self.assertGreater(len(data), 0)
                     finally:
                         link.close()
 
