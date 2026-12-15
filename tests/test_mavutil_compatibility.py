@@ -144,6 +144,46 @@ class TestMavutilCompatibility(unittest.TestCase):
             generate.assert_called_once_with("vendor.labflight", "2.0")
             self.assertIs(link.mav.__class__, modules[name].MAVLink)
 
+    def test_runtime_dialect_without_state_constants(self):
+        constants = ("MAV_TYPE_FIXED_WING", "MAV_AUTOPILOT_GENERIC")
+        for version in ("10", "20"):
+            for missing in (constants[:1], constants[1:], constants):
+                with self.subTest(version=version, missing=missing):
+                    self.configure(version == "20", "ardupilotmega")
+                    dialect = self.module(version)
+                    link = mavutil.mavfile(None, "missing constants")
+                    link.mav = dialect.MAVLink(link)
+                    defaults = tuple(getattr(dialect, name) for name in constants)
+                    with contextlib.ExitStack() as stack:
+                        for name in missing:
+                            stack.enter_context(mock.patch.object(dialect, name))
+                            delattr(dialect, name)
+                        link.target_system = 55
+                        encoder = dialect.MAVLink(None, srcSystem=77, srcComponent=1)
+                        message = link.mav.parse_char(encoder.mission_current_encode(3).pack(encoder))
+                        link.post_message(message)
+                        for sysid in (55, 77):
+                            state = link.sysid_state[sysid]
+                            self.assertEqual((state.mav_type, state.mav_autopilot), defaults)
+                            self.assertIn("HOME", state.messages)
+
+    def test_runtime_standalone_icarous_parser(self):
+        for version2 in (False, True):
+            with self.subTest(initial_v2=version2):
+                self.configure(version2)
+                link = mavutil.mavfile(None, "runtime standalone")
+                dialect = self.module("20", "icarous")
+                link.mav = dialect.MAVLink(link)
+                link.WIRE_PROTOCOL_VERSION = "2.0"
+                link.target_system = 55
+                encoder = dialect.MAVLink(None, srcSystem=77, srcComponent=1)
+                link.recv = mock.Mock(side_effect=[encoder.icarous_heartbeat_encode(1).pack(encoder), b""])
+                self.assertEqual(link.recv_msg().get_type(), "ICAROUS_HEARTBEAT")
+                for sysid in (55, 77):
+                    state = link.sysid_state[sysid]
+                    self.assertEqual(state.mav_type, self.module("20").MAV_TYPE_FIXED_WING)
+                    self.assertEqual(state.mav_autopilot, self.module("20").MAV_AUTOPILOT_GENERIC)
+
     def test_global_v2_promotion_loaders_and_signed_global_message(self):
         for version2 in (False, True):
             with self.subTest(initial_v2=version2), tempfile.TemporaryDirectory() as directory:

@@ -152,8 +152,14 @@ class mavfile_state:
         self.messages: dict[str, Any] = { 'MAV' : self }
         self.flightmode: str = "UNKNOWN"
         self.vehicle_type: str = "UNKNOWN"
-        self.mav_type: int = dialect.MAV_TYPE_FIXED_WING
-        self.mav_autopilot: int = dialect.MAV_AUTOPILOT_GENERIC
+        try:
+            self.mav_type: int = dialect.MAV_TYPE_FIXED_WING
+        except AttributeError:
+            self.mav_type = mavlink.MAV_TYPE_FIXED_WING
+        try:
+            self.mav_autopilot: int = dialect.MAV_AUTOPILOT_GENERIC
+        except AttributeError:
+            self.mav_autopilot = mavlink.MAV_AUTOPILOT_GENERIC
         self.base_mode: int = 0
         self.armed: bool = False # canonical arm state for the vehicle as a whole
 
@@ -189,11 +195,9 @@ class mavfile:
         self.mav_count = 0
         self.param_fetch_start = 0
 
-        self._dialect = mavlink
-
         # state for each sysid
         self.sysid_state = {}
-        self.sysid_state[self.sysid] = mavfile_state(self._dialect)
+        self.sysid_state[self.sysid] = mavfile_state(mavlink)
 
         # param state for each sysid/compid tuple
         self.param_state = {}
@@ -333,11 +337,13 @@ class mavfile:
         # dialect, independently of this connection's parser dialect.
         os.environ['MAVLINK20'] = '1'
         set_dialect(current_dialect)
-        self._dialect = dialect
         # Preserve signing state and the outgoing sequence across auto-detection.
         signing = self.mav.signing
         robust_parsing = self.mav.robust_parsing
         seq = self.mav.seq
+        counters = {name: getattr(self.mav, name) for name in (
+            "total_packets_sent", "total_bytes_sent", "total_packets_received",
+            "total_bytes_received", "total_receive_errors")}
         # switch protocol 
         (callback, callback_args, callback_kwargs) = (self.mav.callback,
                                                       self.mav.callback_args,
@@ -349,6 +355,8 @@ class mavfile:
         self.mav.robust_parsing = robust_parsing
         self.mav.signing = signing
         self.mav.seq = seq
+        for name, value in counters.items():
+            setattr(self.mav, name, value)
         self.WIRE_PROTOCOL_VERSION = dialect.WIRE_PROTOCOL_VERSION
         (self.mav.callback, self.mav.callback_args, self.mav.callback_kwargs) = (callback,
                                                                                  callback_args,

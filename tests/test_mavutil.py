@@ -378,6 +378,51 @@ class TestTCPInput(unittest.TestCase):
             finally:
                 mav.close()
 
+    def test_parser_counters_are_cumulative_across_client_protocol_upgrade(self):
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(mavutil, "mavlink", mavlink1), \
+                mock.patch.object(mavutil, "current_dialect", "ardupilotmega"):
+            os.environ.pop("MAVLINK20", None)
+            mav = mavutil.mavtcpin("127.0.0.1:0")
+            self.addCleanup(mav.close)
+            received_bytes = sent_bytes = 0
+            # The first client contributes a receive error and two packets
+            # (BAD_DATA and MISSION_CURRENT) before the replacement upgrades.
+            for index, dialect in enumerate((mavlink1, mavlink2, mavlink1, mavlink2), 1):
+                with self.subTest(client=index), socket.create_connection(mav.listen.getsockname()) as client:
+                    encoder = dialect.MAVLink(None, srcSystem=42, srcComponent=1)
+                    frame = encoder.mission_current_encode(index).pack(encoder)
+                    wire = (b"x" if index == 1 else b"") + frame
+                    client.sendall(wire)
+                    received_bytes += len(wire)
+                    if index == 1:
+                        self.assertEqual(mav.recv_match(blocking=True, timeout=1).get_type(), "BAD_DATA")
+                    message = mav.recv_match(blocking=True, timeout=1)
+                    self.assertIsNotNone(message)
+                    self.assertEqual((message.get_type(), message.seq), ("MISSION_CURRENT", index))
+                    self.assertEqual(mav.mav.total_bytes_received, received_bytes)
+                    self.assertEqual(mav.mav.total_packets_received, index + 1)
+                    self.assertEqual(mav.mav.total_receive_errors, 1)
+                    mav.mav.mission_current_send(index)
+                    packet = bytearray()
+                    deadline = time.monotonic() + 1
+                    client.settimeout(1)
+                    verifier = mavlink2.MAVLink(None)
+                    response = None
+                    while response is None and time.monotonic() < deadline:
+                        chunk = client.recv(1024)
+                        self.assertTrue(chunk)
+                        packet.extend(chunk)
+                        response = verifier.parse_char(chunk)
+                    self.assertIsNotNone(response)
+                    self.assertEqual(response.seq, index)
+                    sent_bytes += len(packet)
+                    self.assertEqual(mav.mav.total_bytes_sent, sent_bytes)
+                    self.assertEqual(mav.mav.total_packets_sent, index)
+                self.assertTrue(mav.select(1))
+                self.assertIsNone(mav.recv_msg())
+                self.assertIsNone(mav.port)
+
     def test_socket_error_paths_clear_partial_frame(self):
         for operation, error in (("recv", errno.ECONNRESET), ("write", errno.EPIPE)):
             with self.subTest(operation=operation):
