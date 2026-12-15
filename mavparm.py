@@ -55,8 +55,8 @@ class MAVParmDict(dict):
         while retries > 0 and not got_ack:
             retries -= 1
             mav.param_set_send(name.upper(), numeric_value, parm_type=parm_type)
-            tstart = time.time()
-            while time.time() - tstart < 1:
+            tstart = time.monotonic()
+            while time.monotonic() - tstart < 1:
                 ack = mav.recv_match(type='PARAM_VALUE', blocking=False)
                 if ack is None:
                     time.sleep(0.1)

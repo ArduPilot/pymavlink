@@ -34,7 +34,10 @@ jobs:
 
           if ref in ("refs/heads/main", "refs/heads/master") or event in ("release", "workflow_dispatch"):
               machines = [
-                  ("linux", "ubuntu-latest", "auto64 auto32"),
+                  # pinned to 24.04: on the ubuntu-26.04 image the i686
+                  # (auto32) manylinux container cannot resolve hostnames,
+                  # so pip cannot fetch the build requirements
+                  ("linux", "ubuntu-24.04", "auto64 auto32"),
                   ("linux-arm", "ubuntu-24.04-arm", "auto"),
                   ("linux-riscv64", "ubuntu-latest", "riscv64"),
                   ("macos", "macos-latest", "arm64 x86_64 universal2"),

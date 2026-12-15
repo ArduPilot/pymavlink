@@ -1,0 +1,175 @@
+{
+    "fileType": "Plan",
+    "geoFence": {
+        "breachReturn": [
+            -35.3615,
+            149.1655,
+            30
+        ],
+        "circles": [
+            {
+                "circle": {
+                    "center": [
+                        -35.3628,
+                        149.1648
+                    ],
+                    "radius": 25
+                },
+                "inclusion": false,
+                "version": 1
+            }
+        ],
+        "polygons": [
+            {
+                "inclusion": true,
+                "polygon": [
+                    [
+                        -35.3600,
+                        149.1630
+                    ],
+                    [
+                        -35.3600,
+                        149.1680
+                    ],
+                    [
+                        -35.3650,
+                        149.1680
+                    ],
+                    [
+                        -35.3650,
+                        149.1630
+                    ]
+                ],
+                "version": 1
+            }
+        ],
+        "version": 2
+    },
+    "groundStation": "QGroundControl",
+    "mission": {
+        "cruiseSpeed": 15,
+        "firmwareType": 3,
+        "globalPlanAltitudeMode": 1,
+        "hoverSpeed": 5,
+        "items": [
+            {
+                "AMSLAltAboveTerrain": null,
+                "Altitude": 30,
+                "AltitudeMode": 1,
+                "autoContinue": true,
+                "command": 22,
+                "doJumpId": 1,
+                "frame": 3,
+                "params": [
+                    0,
+                    0,
+                    0,
+                    null,
+                    -35.3625,
+                    149.1652,
+                    30
+                ],
+                "type": "SimpleItem"
+            },
+            {
+                "AMSLAltAboveTerrain": null,
+                "Altitude": 50,
+                "AltitudeMode": 1,
+                "autoContinue": true,
+                "command": 16,
+                "doJumpId": 2,
+                "frame": 3,
+                "params": [
+                    0,
+                    0,
+                    0,
+                    null,
+                    -35.3610,
+                    149.1640,
+                    50
+                ],
+                "type": "SimpleItem"
+            },
+            {
+                "AMSLAltAboveTerrain": null,
+                "Altitude": 640,
+                "AltitudeMode": 2,
+                "autoContinue": true,
+                "command": 16,
+                "doJumpId": 3,
+                "frame": 0,
+                "params": [
+                    5,
+                    0,
+                    0,
+                    90,
+                    -35.3640,
+                    149.1670,
+                    640
+                ],
+                "type": "SimpleItem"
+            },
+            {
+                "autoContinue": true,
+                "command": 177,
+                "doJumpId": 4,
+                "frame": 2,
+                "params": [
+                    2,
+                    3,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0
+                ],
+                "type": "SimpleItem"
+            },
+            {
+                "autoContinue": true,
+                "command": 20,
+                "doJumpId": 5,
+                "frame": 2,
+                "params": [
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0,
+                    0
+                ],
+                "type": "SimpleItem"
+            }
+        ],
+        "plannedHomePosition": [
+            -35.3632,
+            149.1652,
+            584
+        ],
+        "vehicleType": 2,
+        "version": 2
+    },
+    "rallyPoints": {
+        "points": [
+            {
+                "coordinate": [
+                    -35.3620,
+                    149.1660,
+                    40
+                ],
+                "frame": 3
+            },
+            {
+                "coordinate": [
+                    -35.3645,
+                    149.1640,
+                    620
+                ],
+                "frame": 0
+            }
+        ],
+        "version": 3
+    },
+    "version": 1
+}

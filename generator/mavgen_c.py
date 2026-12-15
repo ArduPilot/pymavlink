@@ -857,7 +857,11 @@ def generate_one(basename, xml):
         for entry in enum.entry:
             entry.ENTRY_ATTRIBUTE = entry_flag_attribute(entry)
 
-    generate_mavlink_h(directory, xml)
+    # an included file without messages, not even through its own
+    # includes, is not a dialect: give it no mavlink.h to be used as
+    # one, as its message table would be empty
+    if len(xml.defined_message_ids) > 0:
+        generate_mavlink_h(directory, xml)
     generate_version_h(directory, xml)
     generate_main_h(directory, xml)
     for m in xml.message:

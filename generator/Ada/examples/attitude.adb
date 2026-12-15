@@ -12,6 +12,7 @@ with Interfaces;
 
 with MAVLink.V1;
 with MAVLink.V1.Common.Attitudes;
+with MAVLink.Raw_Floats;
 
 procedure Attitude is
    use type Ada.Streams.Stream_Element_Offset;
@@ -35,11 +36,20 @@ procedure Attitude is
       MAVLink.V1.Common.Attitudes.Decode (Attitude, Mav_Conn);
 
       Ada.Text_IO.Put ("Pitch: ");
-      IEEE_Text_IO.Put (Attitude.Pitch * K_Rad2Deg, Aft => 4, Exp => 0);
+      IEEE_Text_IO.Put
+        (MAVLink.Raw_Floats.To_Float (Attitude.Pitch) * K_Rad2Deg,
+         Aft => 4,
+         Exp => 0);
       Ada.Text_IO.Put ("   Roll: ");
-      IEEE_Text_IO.Put (Attitude.Roll * K_Rad2Deg, Aft => 4, Exp => 0);
+      IEEE_Text_IO.Put
+        (MAVLink.Raw_Floats.To_Float (Attitude.Roll) * K_Rad2Deg,
+         Aft => 4,
+         Exp => 0);
       Ada.Text_IO.Put ("   Yaw: ");
-      IEEE_Text_IO.Put (Attitude.Yaw * K_Rad2Deg, Aft => 4, Exp => 0);
+      IEEE_Text_IO.Put
+        (MAVLink.Raw_Floats.To_Float (Attitude.Yaw) * K_Rad2Deg,
+         Aft => 4,
+         Exp => 0);
       Ada.Text_IO.New_Line;
    end Handler_Attitude;
 

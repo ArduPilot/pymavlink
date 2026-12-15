@@ -16,6 +16,7 @@ with Interfaces;
 with MAVLink.V1;
 with MAVLink.V1.Common.Param_Request_Lists;
 with MAVLink.V1.Common.Param_Values;
+with MAVLink.Raw_Floats;
 
 procedure Param_Request_List is
    use type Ada.Streams.Stream_Element_Offset;
@@ -27,7 +28,7 @@ procedure Param_Request_List is
    Ser         : GNAT.Serial_Communications.Serial_Port;
    Input       : Ada.Streams.Stream_Element_Array (1 .. 1024);
    Input_Last  : Ada.Streams.Stream_Element_Offset;
-   Output      : MAVLink.V1.Data_Buffer (1 .. 1024);
+   Output      : MAVLink.Data_Buffer (1 .. 1024);
    Output_Last : Natural := Output'First;
 
    Mav_Conn    : MAVLink.V1.Connection;
@@ -40,7 +41,10 @@ procedure Param_Request_List is
 
       MAVLink.V1.Common.Param_Values.Decode (Param_Value, Mav_Conn);
       Ada.Text_IO.Put (Param_Value.Param_Id & " = ");
-      IEEE_Text_IO.Put (Param_Value.Param_Value, Aft => 4, Exp => 0);
+      IEEE_Text_IO.Put
+        (MAVLink.Raw_Floats.To_Float (Param_Value.Param_Value),
+         Aft => 4,
+         Exp => 0);
       Ada.Text_IO.New_Line;
    end Handler_Param_Value;
 
