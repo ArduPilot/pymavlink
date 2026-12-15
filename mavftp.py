@@ -223,6 +223,7 @@ class MAVFTPSettings:
         "pkt_lag_jitter_rx": (0, None, False),
         "max_backlog": (1, None, False),
         "burst_read_size": (1, MAX_Payload, False),
+        "burst_read": (0, 1, False),
         "write_size": (1, MAX_Payload, False),
         "write_qsize": (1, None, False),
         "read_retry_time": (0, None, False),
@@ -498,6 +499,10 @@ class MAVFTP:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                     ("crccmp_timeout", float, 120.0),
                     ("max_backlog", int, 5),
                     ("burst_read_size", int, 80),
+                    # 0: download with one ReadFile request per chunk, at most
+                    # max_backlog in flight, instead of a server-paced burst.
+                    # For slow links that also carry telemetry (e.g. ELRS).
+                    ("burst_read", int, 1),
                     ("write_size", int, 80),
                     ("write_qsize", int, 5),
                     ("idle_detection_time", float, 3.7),
@@ -535,6 +540,9 @@ class MAVFTP:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         self.duplicates = 0
         self.last_read = None
         self.last_burst_read: Union[None, float] = None
+        # Without burst reads: the next offset to request and the end offset.
+        self.chunk_read_next = 0
+        self.chunk_read_end = 0
         # The start offset and first expected reply sequence of the active burst.
         # Burst packets are streamed with advancing sequence numbers, so both
         # identify whether a reply belongs to the current burst.
@@ -1168,6 +1176,8 @@ class MAVFTP:  # pylint: disable=too-many-instance-attributes,too-many-public-me
         self.pending_burst_seq = None
         self.pending_burst_request = None
         self.reached_eof = False
+        self.chunk_read_next = 0
+        self.chunk_read_end = 0
         self.backlog = 0
         self.duplicates = 0
         self.pending_write_replies = {}
@@ -1670,6 +1680,22 @@ class MAVFTP:  # pylint: disable=too-many-instance-attributes,too-many-public-me
             else:
                 self.remote_file_size = 0
                 self.remote_size_known = False
+            if not int(self.ftp_settings.burst_read) and self.remote_size_known:
+                # Request the file chunk by chunk through the bounded gap
+                # window: the server sends one reply per request, so the
+                # client paces the link instead of a burst.
+                self.chunk_read_next = self.requested_offset if self.read_to_memory else 0
+                self.chunk_read_end = self.remote_file_size
+                if self.read_to_memory:
+                    self.chunk_read_end = min(
+                        self.chunk_read_end, self.requested_offset + self.requested_size
+                    )
+                self.reached_eof = self.chunk_read_next >= self.chunk_read_end
+                if not self.__check_read_send():
+                    return MAVFTPReturn("OpenFileRO", FtpError.RemoteReplyTimeout)
+                if not self.read_gaps:
+                    self.__check_read_finished()
+                return MAVFTPReturn("OpenFileRO", FtpError.Success)
             read = FTP_OP(
                 self.seq,
                 self.session,
@@ -2175,6 +2201,10 @@ class MAVFTP:  # pylint: disable=too-many-instance-attributes,too-many-public-me
                     return self.callback_failure or MAVFTPReturn(
                         "ReadFile", FtpError.Fail
                     )
+                if self.chunk_read_end:
+                    # Without bursts the reads are the transfer: keep the
+                    # position at the high-water mark for progress reports.
+                    ofs = max(ofs, op.offset + op.size)
                 self.__seek_read_position(ofs)
                 if self.ftp_settings.debug > 0:
                     logging.info(
@@ -3267,6 +3297,17 @@ class MAVFTP:  # pylint: disable=too-many-instance-attributes,too-many-public-me
 
     def __check_read_send(self) -> bool:
         """Keep a bounded window of gap reads in flight."""
+        # Without burst reads, the remaining chunks enter the window as it drains.
+        while (
+            self.chunk_read_next < self.chunk_read_end
+            and len(self.read_gaps) < max(1, int(self.ftp_settings.max_backlog))
+        ):
+            size = min(self.burst_size, self.chunk_read_end - self.chunk_read_next)
+            gap = (self.chunk_read_next, size)
+            self.read_gaps.append(gap)
+            self.read_gap_times[gap] = 0
+            self.chunk_read_next += size
+            self.reached_eof = self.chunk_read_next >= self.chunk_read_end
         if not self.read_gaps:
             return True
         now = time.time()
