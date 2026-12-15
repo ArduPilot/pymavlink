@@ -1,5 +1,14 @@
-This repository contains the generator for the MAVLink protocol. The generator itself is
-(L)GPL v3 licensed, while the generated code is subject to different licenses:
+This repository contains the generator for the MAVLink protocol, and Python libraries and
+tools for working with MAVLink.
+
+Some files are licensed under the GNU Lesser General Public License and others, including
+most of the generator, under the GNU General Public License. The header of each file says
+which license applies to it; not every file has such a header yet.
+
+The text of version 3 of the GNU Lesser General Public License is at the end of this file,
+and the text of version 3 of the GNU General Public License is in the file COPYING.GPL.
+
+The generated code is subject to different licenses:
 
 
 ========================================================================================
