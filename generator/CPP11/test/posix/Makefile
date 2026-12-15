@@ -10,7 +10,7 @@ MSGDEFDIR ?= ../../../../../message_definitions/v1.0
 DIALECTS := $(notdir $(patsubst %/mavlink.h,%,$(wildcard $(GENDIR)/*/mavlink.h)))
 TARGETS := $(foreach d,$(DIALECTS),mavtest_$(d))
 
-all: run_tests test_diagnostics test_diagnostics_positive test_gtestsuite_diagnostics test_gtestsuite_diagnostics_skipwip
+all: run_tests test_set_string test_diagnostics test_diagnostics_positive test_gtestsuite_diagnostics test_gtestsuite_diagnostics_skipwip
 
 gtest-all.o: $(GTESTSRC)
 	$(CXX) $(CXXFLAGS) -I"$(dir $(GTESTSRC))../" -c -o $@ $<
@@ -22,6 +22,10 @@ run_tests: $(TARGETS)
 	for f in $(TARGETS); do \
 		./$$f; \
 	done
+
+test_set_string: test_set_string.cpp $(GENDIR)/common/common.hpp $(GENDIR)/message.hpp
+	$(CXX) $(CXXFLAGS) -Wextra -Werror -I $(GENDIR)/common -o $@ $<
+	./$@
 
 # Regression test: with every diagnostic macro opted-in, the generated
 # headers must not warn about their own generated code (see
@@ -70,7 +74,7 @@ test_gtestsuite_diagnostics_skipwip: test_gtestsuite_diagnostics_skipwip.cpp gte
 	./run_gtest_count.sh $(GENDIR)/wip_deprecated_superseded/gtestsuite.hpp skipwip $@
 
 clean:
-	rm -f gtest-all.o $(TARGETS) test_diagnostics test_gtestsuite_diagnostics test_gtestsuite_diagnostics_skipwip
+	rm -f gtest-all.o $(TARGETS) test_set_string test_diagnostics test_gtestsuite_diagnostics test_gtestsuite_diagnostics_skipwip
 
 gen: $(wildcard $(MSGDEFDIR)/*.xml)
 	mkdir -p $(GENDIR)
