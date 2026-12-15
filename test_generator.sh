@@ -18,13 +18,19 @@ tools/mavgen.py --lang C tests/wip_deprecated_superseded.xml -o generator/C/incl
 tools/mavgen.py --lang C++11 tests/wip_deprecated_superseded.xml -o generator/CPP11/include_v2.0 --wire-protocol=2.0
 
 pushd generator/C/test/posix
-make clean testmav1.0_ardupilotmega testmav2.0_ardupilotmega test_issues test_diagnostics test_diagnostics_be test_diagnostics_positive test_testsuite_diagnostics
+make clean testmav1.0_ardupilotmega testmav2.0_ardupilotmega testmav2.0_ardupilotmega_unaligned testmav2.0_ardupilotmega_byteswap test_issues test_issues_unaligned test_issues_byteswap test_diagnostics test_diagnostics_be test_diagnostics_positive test_testsuite_diagnostics
 
 # these test tools emit the test packet as hexadecimal and human-readable,
 # other tools consume it as a cross-reference, we ignore the hex here.
 ./testmav1.0_ardupilotmega | egrep -v '(^fe|^fd)'
 ./testmav2.0_ardupilotmega | egrep -v '(^fe|^fd)'
+# the same testsuite on the unaligned and the byte-swap (big-endian host)
+# decode paths; not piped, so that a failure stops the script
+./testmav2.0_ardupilotmega_unaligned > /dev/null
+./testmav2.0_ardupilotmega_byteswap > /dev/null
 ./test_issues
+./test_issues_unaligned
+./test_issues_byteswap
 ./test_diagnostics
 ./test_diagnostics_be
 popd
