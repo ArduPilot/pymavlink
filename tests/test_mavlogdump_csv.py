@@ -1,5 +1,6 @@
 import csv
 import io
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -44,7 +45,10 @@ def test_csv_separator(tmp_path, options, delimiter):
         ["1704069000.00000000", "123456789", "1000"],
         ["1704069001.00000000", "123456790", "1001"],
     ]
-    assert result.stdout == "".join(delimiter.join(row) + "\n" for row in rows).encode()
+    expected = "".join(delimiter.join(row) + "\n" for row in rows)
+    if delimiter in ('"', "\r", "\n"):
+        expected = expected.replace("\n", os.linesep)
+    assert result.stdout == expected.encode()
 
 
 @pytest.mark.parametrize(
