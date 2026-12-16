@@ -184,6 +184,75 @@ class TestMavutilCompatibility(unittest.TestCase):
                     self.assertEqual(state.mav_type, self.module("20").MAV_TYPE_FIXED_WING)
                     self.assertEqual(state.mav_autopilot, self.module("20").MAV_AUTOPILOT_GENERIC)
 
+    def test_sparse_parser_state_can_later_receive_gps_for_same_system(self):
+        for initial_v2 in (False, True):
+            for default in ("common", "ardupilotmega"):
+                for sparse in ("minimal", "icarous"):
+                    for target_first in (False, True):
+                        with self.subTest(initial_v2=initial_v2, default=default,
+                                          sparse=sparse, target_first=target_first):
+                            self.configure(initial_v2, default)
+                            link = mavutil.mavfile(None, "stateful dialect change")
+                            dialect = self.module("20", sparse)
+                            link.mav = dialect.MAVLink(link)
+                            link.WIRE_PROTOCOL_VERSION = "2.0"
+                            if target_first:
+                                link.target_system = 77
+                            else:
+                                encoder = dialect.MAVLink(None, srcSystem=77, srcComponent=1)
+                                first = (encoder.icarous_heartbeat_encode(1) if sparse == "icarous" else
+                                         encoder.heartbeat_encode(2, 3, 0, 0, 4))
+                                link.post_message(link.mav.parse_char(first.pack(encoder)))
+                            state = link.sysid_state[77]
+                            self.assertIn("HOME", state.messages)
+                            self.assertEqual(state.messages["HOME"].fix_type, 0)
+                            link.mav = self.module("20").MAVLink(link)
+                            encoder = self.module("20").MAVLink(None, srcSystem=77, srcComponent=1)
+                            for latitude in (100, 999):
+                                frame = encoder.gps_raw_int_encode(0, 3, latitude, 200, 300, 1, 2, 3, 4, 5).pack(encoder)
+                                link.post_message(link.mav.parse_char(frame))
+                                self.assertIs(link.sysid_state[77], state)
+                                self.assertEqual(state.messages["HOME"].lat, 100)
+
+    def test_promoted_global_waypoint_alias_with_minimal_receiver(self):
+        common2 = self.module("20")
+        # A previously imported module must not supply the side effect under test.
+        with mock.patch.object(common2, "MAVLink_waypoint_message", create=True):
+            del common2.MAVLink_waypoint_message
+            self.configure(False, "minimal")
+            receiver = mavutil.mavfile(None, "minimal receiver")
+            mavutil.set_dialect("common")
+            other = mavutil.mavfile(None, "common default")
+            other_parser = other.mav
+            self.assertNotIn(77, receiver.sysid_state)
+            self.assertFalse(hasattr(common2, "MAVLink_waypoint_message"))
+            encoder = self.module("20", "minimal").MAVLink(None, srcSystem=77, srcComponent=1)
+            frame = encoder.heartbeat_encode(2, 3, 0, 0, 4).pack(encoder)
+            receiver.recv = mock.Mock(side_effect=[frame, b""])
+            self.assertEqual(receiver.recv_msg().get_type(), "HEARTBEAT")
+            self.assertIs(other.mav, other_parser)
+            self.assertIs(mavutil.mavlink, common2)
+            self.assertIs(mavutil.mavlink.MAVLink_waypoint_message, common2.MAVLink_mission_item_message)
+
+    def test_state_placeholder_does_not_assume_receiving_gps_signature(self):
+        self.configure(True, "common")
+        link = mavutil.mavfile(None, "custom GPS constructor")
+        dialect = self.module("20", "ardupilotmega")
+        link.mav = dialect.MAVLink(link)
+
+        def custom_gps_requires_extra(time_usec, fix_type, lat, lon, alt, eph, epv, vel, cog, satellites_visible,
+                                      vendor_quality):
+            raise AssertionError("the receiving dialect must not construct the global HOME placeholder")
+
+        with mock.patch.object(dialect, "MAVLink_gps_raw_int_message", side_effect=custom_gps_requires_extra) as factory:
+            link.target_system = 77
+            self.assertEqual(link.sysid_state[77].messages["HOME"].fix_type, 0)
+            factory.assert_not_called()
+        encoder = dialect.MAVLink(None, srcSystem=77, srcComponent=1)
+        message = link.mav.parse_char(encoder.gps_raw_int_encode(0, 3, 100, 200, 300, 1, 2, 3, 4, 5).pack(encoder))
+        link.post_message(message)
+        self.assertEqual(link.sysid_state[77].messages["HOME"].lat, 100)
+
     def test_global_v2_promotion_loaders_and_signed_global_message(self):
         for version2 in (False, True):
             with self.subTest(initial_v2=version2), tempfile.TemporaryDirectory() as directory:
@@ -257,12 +326,26 @@ class TestMavutilCompatibility(unittest.TestCase):
                             parser_class = Custom
                         link.mav = parser_class(link, srcSystem=91, srcComponent=92)
                         link.target_system = 66
-                        self.assertIn("HOME", link.sysid_state[66].messages)
+                        # Match upstream's minimal-global state until real GPS data arrives.
+                        self.assertNotIn("HOME", link.sysid_state[66].messages)
+                        state = link.sysid_state[66]
                         link.auto_mavlink_version(b"\xfd")
                         expected_module = parser_class.__module__ if version2 else "pymavlink.dialects.v20." + replacement
                         self.assertEqual(link.mav.__class__.__module__, expected_module)
                         self.assertEqual((link.mav.srcSystem, link.mav.srcComponent), (91, 92))
                         self.assertEqual(mavutil.current_dialect, "minimal")
+                        encoder = self.module("20", replacement).MAVLink(None, srcSystem=66, srcComponent=1)
+                        for fix, latitude, home_latitude in ((1, 10, 10), (3, 100, 100), (3, 999, 100)):
+                            frame = encoder.gps_raw_int_encode(0, fix, latitude, 200, 300, 1, 2, 3, 4, 5).pack(encoder)
+                            message = link.mav.parse_char(frame)
+                            self.assertEqual(message.get_type(), "GPS_RAW_INT")
+                            link.post_message(message)
+                            self.assertIs(link.sysid_state[66], state)
+                            self.assertEqual(state.messages["HOME"].lat, home_latitude)
+                        encoder = self.module("20", replacement).MAVLink(None, srcSystem=77, srcComponent=1)
+                        frame = encoder.gps_raw_int_encode(0, 3, 300, 200, 300, 1, 2, 3, 4, 5).pack(encoder)
+                        link.post_message(link.mav.parse_char(frame))
+                        self.assertEqual(link.sysid_state[77].messages["HOME"].lat, 300)
 
     def test_timestamped_and_raw_logs_v2_only_filtered_and_unfiltered(self):
         for version2 in (False, True):

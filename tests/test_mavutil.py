@@ -423,6 +423,60 @@ class TestTCPInput(unittest.TestCase):
                 self.assertIsNone(mav.recv_msg())
                 self.assertIsNone(mav.port)
 
+    def test_junk_prefix_does_not_detect_v1_statustext_id_as_v2(self):
+        for read_limit in (1, 8, 32):
+            with self.subTest(read_limit=read_limit), mock.patch.dict(os.environ), \
+                    mock.patch.object(mavutil, "mavlink", mavlink1), \
+                    mock.patch.object(mavutil, "current_dialect", "ardupilotmega"):
+                os.environ.pop("MAVLINK20", None)
+                mav = mavutil.mavtcpin("127.0.0.1:0")
+                original_recv = mav.recv
+                mav.recv = lambda n=None: original_recv(min(n, read_limit) if n is not None else read_limit)
+                try:
+                    for index, dialect in enumerate((mavlink1, mavlink1, mavlink2, mavlink1)):
+                        encoder = dialect.MAVLink(None, srcSystem=42, srcComponent=1)
+                        message = (encoder.statustext_encode(6, b"replacement", 513, 7) if dialect is mavlink2 else
+                                   encoder.statustext_encode(6, b"replacement"))
+                        with socket.create_connection(mav.listen.getsockname()) as client:
+                            client.sendall((b"xxx" if index else b"") + message.pack(encoder))
+                            received = mav.recv_match(type="STATUSTEXT", blocking=True, timeout=1)
+                            self.assertIsNotNone(received)
+                            self.assertEqual(received.text, "replacement")
+                            if dialect is mavlink2:
+                                self.assertEqual((received.id, received.chunk_seq), (513, 7))
+                            self.assertEqual(mav.WIRE_PROTOCOL_VERSION, "1.0" if index < 2 else "2.0")
+                        self.assertTrue(mav.select(1))
+                        self.assertIsNone(mav.recv_msg())
+                        self.assertIsNone(mav.port)
+                finally:
+                    mav.close()
+
+    def test_protocol_detection_does_not_scan_pending_frame_payload(self):
+        for dialect, header_len in ((mavlink1, 6), (mavlink2, 10)):
+            with self.subTest(wire=dialect.WIRE_PROTOCOL_VERSION), mock.patch.dict(os.environ), \
+                    mock.patch.object(mavutil, "mavlink", mavlink1), \
+                    mock.patch.object(mavutil, "current_dialect", "ardupilotmega"):
+                os.environ.pop("MAVLINK20", None)
+                mav = mavutil.mavtcpin("127.0.0.1:0")
+                try:
+                    with socket.create_connection(mav.listen.getsockname()) as client:
+                        self.assertTrue(mav.select(1))
+                        self.assertEqual(mav.recv(0), b"")
+                        encoder = dialect.MAVLink(None, srcSystem=42, srcComponent=1)
+                        frame = encoder.ping_encode(1, 253, 1, 1).pack(encoder)
+                        self.assertIsNone(mav.mav.parse_char(frame[:header_len]))
+                        self.assertEqual(mav.mav.buf_len(), header_len)
+                        self.assertTrue(mav.first_byte)
+                        self.assertIn(253, frame[header_len:])
+                        self.assertNotIn(frame[header_len], (253, 254))
+                        client.sendall(frame[header_len:])
+                        message = mav.recv_match(type="PING", blocking=True, timeout=1)
+                        self.assertIsNotNone(message)
+                        self.assertEqual((message.time_usec, message.seq), (1, 253))
+                        self.assertEqual(mav.WIRE_PROTOCOL_VERSION, "1.0")
+                finally:
+                    mav.close()
+
     def test_socket_error_paths_clear_partial_frame(self):
         for operation, error in (("recv", errno.ECONNRESET), ("write", errno.EPIPE)):
             with self.subTest(operation=operation):

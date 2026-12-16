@@ -146,30 +146,22 @@ set_dialect(os.environ['MAVLINK_DIALECT'])
 
 class mavfile_state:
     '''state for a particular system id'''
-    def __init__(self, dialect=None) -> None:
-        if dialect is None:
-            dialect = mavlink
+    def __init__(self) -> None:
         self.messages: dict[str, Any] = { 'MAV' : self }
         self.flightmode: str = "UNKNOWN"
         self.vehicle_type: str = "UNKNOWN"
-        try:
-            self.mav_type: int = dialect.MAV_TYPE_FIXED_WING
-        except AttributeError:
-            self.mav_type = mavlink.MAV_TYPE_FIXED_WING
-        try:
-            self.mav_autopilot: int = dialect.MAV_AUTOPILOT_GENERIC
-        except AttributeError:
-            self.mav_autopilot = mavlink.MAV_AUTOPILOT_GENERIC
+        self.mav_type: int = mavlink.MAV_TYPE_FIXED_WING
+        self.mav_autopilot: int = mavlink.MAV_AUTOPILOT_GENERIC
         self.base_mode: int = 0
         self.armed: bool = False # canonical arm state for the vehicle as a whole
 
         try:
-            self.messages['HOME'] = dialect.MAVLink_gps_raw_int_message(0,0,0,0,0,0,0,0,0,0)
+            self.messages['HOME'] = mavlink.MAVLink_gps_raw_int_message(0,0,0,0,0,0,0,0,0,0)
         except AttributeError:
             # may be using a minimal dialect
             pass
         try:
-            dialect.MAVLink_waypoint_message = dialect.MAVLink_mission_item_message
+            mavlink.MAVLink_waypoint_message = mavlink.MAVLink_mission_item_message
         except AttributeError:
             # may be using a minimal dialect
             pass
@@ -197,7 +189,7 @@ class mavfile:
 
         # state for each sysid
         self.sysid_state = {}
-        self.sysid_state[self.sysid] = mavfile_state(mavlink)
+        self.sysid_state[self.sysid] = mavfile_state()
 
         # param state for each sysid/compid tuple
         self.param_state = {}
@@ -235,7 +227,7 @@ class mavfile:
     def target_system(self, value):
         self.sysid = value
         if not self.sysid in self.sysid_state:
-            self.sysid_state[self.sysid] = mavfile_state(self._parser_dialect())
+            self.sysid_state[self.sysid] = mavfile_state()
         if self.sysid != self.param_sysid[0]:
             self.param_sysid = (self.sysid, self.param_sysid[1])
             if not self.param_sysid in self.param_state:
@@ -292,7 +284,7 @@ class mavfile:
     def base_mode(self, value):
         setattr(self.sysid_state[self.sysid],'base_mode',value)
     
-    def _parser_dialect(self, use_global_fallback=True):
+    def _parser_dialect(self):
         # A script subclass may live in __main__; its generated base identifies
         # the dialect. Also respect callers that replace the parser at runtime.
         for cls in type(self.mav).__mro__:
@@ -300,8 +292,8 @@ class mavfile:
                 module = sys.modules.get(cls.__module__)
                 if module is not None and cls is getattr(module, "MAVLink", None):
                     return module
-        # External parsers retain upstream's current-global state fallback.
-        return mavlink if use_global_fallback else None
+        # External parsers use current_dialect during protocol upgrade.
+        return None
 
     def auto_mavlink_version(self, buf):
         '''auto-switch mavlink protocol version'''
@@ -316,7 +308,7 @@ class mavfile:
         self.first_byte = False
         if self.WIRE_PROTOCOL_VERSION != "2.0" and magic == 253:
             dialect_name = current_dialect
-            parser_dialect = self._parser_dialect(use_global_fallback=False)
+            parser_dialect = self._parser_dialect()
             if parser_dialect is not None:
                 for prefix in ("pymavlink.dialects.v10.", "pymavlink.dialects.v20."):
                     if parser_dialect.__name__.startswith(prefix):
@@ -445,7 +437,7 @@ class mavfile:
 
         if not src_system in self.sysid_state:
             # we've seen a new system
-            self.sysid_state[src_system] = mavfile_state(self._parser_dialect())
+            self.sysid_state[src_system] = mavfile_state()
 
         m_type = msg.get_type()
 
@@ -496,8 +488,9 @@ class mavfile:
                 self.param_state[src_tuple] = param_state()
             self.param_state[src_tuple].params[msg.param_id] = msg.param_value
         elif m_type == 'GPS_RAW_INT':
-            if self.sysid_state[src_system].messages['HOME'].fix_type < 3:
-                self.sysid_state[src_system].messages['HOME'] = msg
+            messages = self.sysid_state[src_system].messages
+            if 'HOME' not in messages or messages['HOME'].fix_type < 3:
+                messages['HOME'] = msg
         for hook in self.message_hooks:
             hook(self, msg)
 
@@ -1426,8 +1419,13 @@ class mavtcpin(mavfile):
                 if numnew != 0:
                     if self.logfile_raw:
                         self.logfile_raw.write(s)
-                    if self.first_byte:
-                        self.auto_mavlink_version(s)
+                    if self.first_byte and self.mav.buf_len() == 0:
+                        # Select the stream's first frame prefix, not a byte
+                        # inside a header/payload after a junk prefix.
+                        for byte in s:
+                            if byte in (254, 253):
+                                self.auto_mavlink_version(bytes([byte]))
+                                break
 
                 msg = self.mav.parse_char(s)
             if msg:
