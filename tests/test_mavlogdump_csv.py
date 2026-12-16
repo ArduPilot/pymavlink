@@ -18,8 +18,11 @@ from pymavlink import mavutil
         (["--csv_sep=\t"], "\t"),
         (["--csv_sep=;"], ";"),
         (["--csv_sep=|"], "|"),
+        (['--csv_sep="'], '"'),
+        (["--csv_sep=\r"], "\r"),
+        (["--csv_sep=\n"], "\n"),
     ],
-    ids=["default", "tab-alias", "literal-tab", "semicolon", "pipe"],
+    ids=["default", "tab-alias", "literal-tab", "semicolon", "pipe", "quote", "cr", "lf"],
 )
 def test_csv_separator(tmp_path, options, delimiter):
     log = tmp_path / "status.tlog"
@@ -34,14 +37,14 @@ def test_csv_separator(tmp_path, options, delimiter):
         [sys.executable, str(tool), "--format=csv", "--types=SYSTEM_TIME", *options, str(log)],
         check=True,
         capture_output=True,
-        text=True,
     )
 
-    assert list(csv.reader(io.StringIO(result.stdout), delimiter=delimiter)) == [
+    rows = [
         ["timestamp", "SYSTEM_TIME.time_unix_usec", "SYSTEM_TIME.time_boot_ms"],
         ["1704069000.00000000", "123456789", "1000"],
         ["1704069001.00000000", "123456790", "1001"],
     ]
+    assert result.stdout == "".join(delimiter.join(row) + "\n" for row in rows).encode()
 
 
 @pytest.mark.parametrize(

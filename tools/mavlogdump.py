@@ -149,15 +149,20 @@ def reduce_rate_msg(m, reduction_rate):
 if args.csv_sep == "tab":
     args.csv_sep = "\t"
 
+class CsvOutput:
+    def write(self, record):
+        # Let csv.writer quote both CR and LF in fields, then replace only the row ending.
+        return sys.stdout.write(record[:-2] + "\n")
+
+
 csv_writer = None
-if args.format == 'csv' and len(args.csv_sep) == 1:
-    # The CSV writer supplies row endings and preserves line breaks inside fields.
+if args.format == 'csv' and len(args.csv_sep) == 1 and args.csv_sep not in ('"', "\r", "\n"):
     sys.stdout.reconfigure(newline="")
-    csv_writer = csv.writer(sys.stdout, delimiter=args.csv_sep)
+    csv_writer = csv.writer(CsvOutput(), delimiter=args.csv_sep, lineterminator="\r\n")
 
 
 def write_csv_row(row):
-    '''Write a CSV row, retaining literal multi-character separators.'''
+    '''Write a CSV row, retaining the literal output for nonstandard separators.'''
     if csv_writer is None:
         print(args.csv_sep.join(row))
     else:
