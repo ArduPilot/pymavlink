@@ -1,8 +1,10 @@
 
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cassert>
+#include <cstdint>
 #include <cstring>
 #include <sstream>
 #include <string>
@@ -255,6 +257,34 @@ std::string to_string(const std::array<_T, _N> &a)
 	return ss.str();
 }
 
+namespace impl {
+
+template<typename _T>
+void set_string_n(std::array<_T, 0> &, const std::string &, size_t)
+{
+}
+
+template<typename _T, size_t _N>
+void set_string_n(std::array<_T, _N> &a, const std::string &s, size_t max_len)
+{
+	static_assert(sizeof(_T) == 1, "set_string requires 1-byte element type");
+	size_t copy_len = std::min(s.size(), std::min(max_len, a.size()));
+	if (copy_len > 0) {
+		const void *nul = std::memchr(s.data(), '\0', copy_len);
+		if (nul != nullptr) {
+			copy_len = static_cast<size_t>(static_cast<const char *>(nul) - s.data());
+		}
+		if (copy_len > 0) {
+			std::memcpy(a.data(), s.data(), copy_len);
+		}
+	}
+	if (copy_len < a.size()) {
+		std::memset(a.data() + copy_len, 0, a.size() - copy_len);
+	}
+}
+
+} // namespace impl
+
 /**
  * Set std::string value to std::array<char, N> (may be not null-terminated)
  *
@@ -264,7 +294,19 @@ std::string to_string(const std::array<_T, _N> &a)
 template<size_t _N>
 void set_string(std::array<char, _N> &a, const std::string &s)
 {
-	strncpy(a.data(), s.c_str(), a.size());
+	impl::set_string_n(a, s, a.size());
+}
+
+/**
+ * Set std::string value to std::array<uint8_t, N> (may be not null-terminated)
+ *
+ * @param[out] a
+ * @param[in]  s
+ */
+template<size_t _N>
+void set_string(std::array<uint8_t, _N> &a, const std::string &s)
+{
+	impl::set_string_n(a, s, a.size());
 }
 
 /**
@@ -276,8 +318,21 @@ void set_string(std::array<char, _N> &a, const std::string &s)
 template<size_t _N>
 void set_string_z(std::array<char, _N> &a, const std::string &s)
 {
-	strncpy(a.data(), s.c_str(), a.size() - 1);
-	a[a.size() - 1] = '\0';
+	static_assert(_N > 0, "set_string_z requires a non-empty array");
+	impl::set_string_n(a, s, a.size() - 1);
+}
+
+/**
+ * Set std::string value to std::array<uint8_t, N> (always null-terminated)
+ *
+ * @param[out] a
+ * @param[in]  s
+ */
+template<size_t _N>
+void set_string_z(std::array<uint8_t, _N> &a, const std::string &s)
+{
+	static_assert(_N > 0, "set_string_z requires a non-empty array");
+	impl::set_string_n(a, s, a.size() - 1);
 }
 
 } // namespace mavlink
