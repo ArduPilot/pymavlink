@@ -1,0 +1,24 @@
+<?xml version="1.0"?>
+<!-- A dialect for test/same_name_test.cpp: a message and an enum with one name. -->
+<mavlink>
+  <version>3</version>
+  <dialect>0</dialect>
+  <enums>
+    <enum name="STATUS">
+      <description>What a thing is doing.</description>
+      <entry value="0" name="STATUS_IDLE">
+        <description>Nothing.</description>
+      </entry>
+      <entry value="1" name="STATUS_BUSY">
+        <description>Something.</description>
+      </entry>
+    </enum>
+  </enums>
+  <messages>
+    <message id="50000" name="STATUS">
+      <description>A message with the name of the enum its first field has.</description>
+      <field type="uint8_t" name="state" enum="STATUS">What it is doing.</field>
+      <field type="uint32_t" name="count">How often it did.</field>
+    </message>
+  </messages>
+</mavlink>
