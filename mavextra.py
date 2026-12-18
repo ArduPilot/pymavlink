@@ -508,6 +508,7 @@ def get_origin():
 
 def get_lat_lon_alt(MSG):
     '''gets lat and lon in radians and alt in meters from a position msg'''
+    units = getattr(type(MSG), 'fieldunits_by_name', {})
     if hasattr(MSG, 'Lat') and hasattr(MSG, 'Lng'):
         lat = radians(MSG.Lat)
         lon = radians(MSG.Lng)
@@ -516,7 +517,8 @@ def get_lat_lon_alt(MSG):
         lat = radians(MSG.Lat)
         lon = radians(MSG.Lon)
         alt = MSG.Alt
-    elif hasattr(MSG, 'cog') or (hasattr(MSG, 'get_type') and MSG.get_type() == 'GLOBAL_POSITION_INT'):
+    elif (hasattr(MSG, 'cog')
+          or (units.get('lat'), units.get('lon'), units.get('alt')) == ('degE7', 'degE7', 'mm')):
         lat = radians(MSG.lat)*1.0e-7
         lon = radians(MSG.lon)*1.0e-7
         alt = MSG.alt*0.001

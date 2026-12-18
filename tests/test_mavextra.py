@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from pymavlink import mavexpression, mavextra
+from pymavlink.CSVReader import CSVFormat, CSVMessage
 from pymavlink.dialects.v10 import common as mavlink1
 from pymavlink.dialects.v20 import common as mavlink2
 
@@ -90,11 +91,53 @@ def test_global_position_int_distances(global_position, lat, lon):
         {"A": start, "B": end}) == pytest.approx(slant_distance)
 
 
-@pytest.mark.parametrize("typed", [False, True])
-def test_floating_coordinate_units_unchanged(typed):
-    position = SimpleNamespace(lat=37.0, lon=-122.0, alt=25000)
-    if typed:
-        position.get_type = lambda: "OTHER_POSITION"
+@pytest.mark.parametrize("message_class, fields", [
+    pytest.param(mavlink1.MAVLink_global_position_int_cov_message,
+                 dict(time_usec=0, estimator_type=0, relative_alt=0,
+                      vx=0, vy=0, vz=0, covariance=[0] * 36), id="cov-mavlink1"),
+    pytest.param(mavlink2.MAVLink_global_position_int_cov_message,
+                 dict(time_usec=0, estimator_type=0, relative_alt=0,
+                      vx=0, vy=0, vz=0, covariance=[0] * 36), id="cov-mavlink2"),
+    pytest.param(mavlink2.MAVLink_hil_state_message,
+                 dict(time_usec=0, roll=0, pitch=0, yaw=0, rollspeed=0,
+                      pitchspeed=0, yawspeed=0, vx=0, vy=0, vz=0,
+                      xacc=0, yacc=0, zacc=0), id="hil-state"),
+    pytest.param(mavlink2.MAVLink_hil_state_quaternion_message,
+                 dict(time_usec=0, attitude_quaternion=[1, 0, 0, 0], rollspeed=0,
+                      pitchspeed=0, yawspeed=0, vx=0, vy=0, vz=0, ind_airspeed=0,
+                      true_airspeed=0, xacc=0, yacc=0, zacc=0), id="hil-quaternion"),
+    pytest.param(mavlink2.MAVLink_utm_global_position_message,
+                 dict(time=0, uas_id=[0] * 18, relative_alt=0, vx=0, vy=0, vz=0,
+                      h_acc=0, v_acc=0, vel_acc=0, next_lat=0, next_lon=0,
+                      next_alt=0, update_rate=0, flight_state=0, flags=0), id="utm"),
+])
+def test_mixed_scaled_position_messages(message_class, fields):
+    lat, lon, alt = 371234567, -1221234567, -25000
+    reference = mavlink2.MAVLink_global_position_int_message(
+        time_boot_ms=0, lat=lat, lon=lon, alt=alt, relative_alt=0,
+        vx=0, vy=0, vz=0, hdg=0)
+    position = message_class(lat=lat, lon=lon, alt=alt, **fields)
+
+    assert mavextra.get_lat_lon_alt(position) == pytest.approx(
+        (radians(lat * 1e-7), radians(lon * 1e-7), -25.0))
+    assert mavextra.distance_two(reference, position) == pytest.approx(0.0, abs=1e-6)
+    assert mavextra.distance_two(position, reference) == pytest.approx(0.0, abs=1e-6)
+
+
+class FloatingPosition(SimpleNamespace):
+    fieldunits_by_name = {"lat": "deg", "lon": "deg", "alt": "mm"}
+
+
+@pytest.mark.parametrize("position_type", [SimpleNamespace, FloatingPosition])
+def test_floating_coordinate_units_unchanged(position_type):
+    position = position_type(lat=37.0, lon=-122.0, alt=25000)
+    assert mavextra.get_lat_lon_alt(position) == pytest.approx(
+        (radians(37.0), radians(-122.0), 25.0))
+
+
+def test_csv_position_does_not_need_mavlink_metadata():
+    fmt = CSVFormat(["Lat", "Lng", "Alt"], {})
+    position = CSVMessage("GPS", fmt, ["37.0", "-122.0", "25.0"])
 
     assert mavextra.get_lat_lon_alt(position) == pytest.approx(
         (radians(37.0), radians(-122.0), 25.0))
