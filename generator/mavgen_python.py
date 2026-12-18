@@ -14,6 +14,15 @@ from . import mavtemplate
 t = mavtemplate.MAVTemplate()
 
 
+def strip_line_ends(text):
+    '''return text without whitespace at the end of each of its lines but
+    the last.  The last line is followed by the closing quotes on the same
+    line, so its whitespace is not at the end of a line, and it keeps a
+    final quote or backslash in the text from running into them'''
+    lines = text.split("\n")
+    return "\n".join([line.rstrip() for line in lines[:-1]] + lines[-1:])
+
+
 def generate_preamble(outf, msgs, basename, args, xml):
     print("Generating preamble")
 
@@ -476,6 +485,7 @@ class EnumEntry(object):
         self.param: Dict[int, str] = {}
         self.label: Dict[int, str] = {}
         self.has_location = False
+        self.is_destination = False
 
 class Enum(Dict[int, EnumEntry]):
     def __init__(self) -> None:
@@ -491,7 +501,7 @@ enums: Dict[str, Enum] = {}
         outf.write(f'enums["{e.name}"].bitmask = {e.bitmask}\n');
         for entry in e.entry:
             outf.write("%s = %u\n" % (entry.name, entry.value))
-            description = entry.description.replace("\t", "    ")
+            description = strip_line_ends(entry.description.replace("\t", "    "))
             if "\n" in description:
                 outf.write(
                     'enums["%s"][%d] = EnumEntry(\n    "%s",\n    """%s""",\n)\n'
@@ -505,8 +515,11 @@ enums: Dict[str, Enum] = {}
             if entry.has_location:
                 outf.write('enums["%s"][%d].has_location = True\n' %
                            (e.name, int(entry.value),))
+            if entry.is_destination:
+                outf.write('enums["%s"][%d].is_destination = True\n' %
+                           (e.name, int(entry.value),))
             for param in entry.param:
-                description = param.description.replace("\t", "    ")
+                description = strip_line_ends(param.description.replace("\t", "    "))
                 if "\n" in description:
                     outf.write(
                         'enums["%s"][%d].param[\n    %d\n] = """%s"""\n'
@@ -1044,9 +1057,6 @@ class MAVLink(object):
                 return False
             logger.info("new stream")
 
-        # set the streams timestamp so we reject timestamps that go backwards
-        self.signing.stream_timestamps[stream_key] = timestamp
-
         h = hashlib.new("sha256")
         h.update(self.signing.secret_key)
         h.update(msgbuf[:-6])
@@ -1056,10 +1066,43 @@ class MAVLink(object):
             logger.info("sig mismatch")
             return False
 
+        # set the streams timestamp so we reject timestamps that go backwards
+        self.signing.stream_timestamps[stream_key] = timestamp
+
         # the timestamp we next send with is the max of the received timestamp and
         # our current timestamp
         self.signing.timestamp = max(self.signing.timestamp, timestamp)
         return True
+
+    def _verify_signature(self, msgbuf: bytearray, signature_len: int, srcSystem: int, srcComponent: int, msgId: int) -> bool:
+        """apply MAVLink2 signing policy and return whether the packet has a valid signature"""
+        sig_ok = False
+        if signature_len == MAVLINK_SIGNATURE_BLOCK_LEN:
+            self.signing.sig_count += 1
+        if self.signing.secret_key is not None:
+            accept_signature = False
+            if signature_len == MAVLINK_SIGNATURE_BLOCK_LEN:
+                sig_ok = self.check_signature(msgbuf, srcSystem, srcComponent)
+                accept_signature = sig_ok
+                if sig_ok:
+                    self.signing.goodsig_count += 1
+                else:
+                    self.signing.badsig_count += 1
+                if not accept_signature and self.signing.allow_unsigned_callback is not None:
+                    accept_signature = self.signing.allow_unsigned_callback(self, msgId)
+                    if accept_signature:
+                        self.signing.unsigned_count += 1
+                    else:
+                        self.signing.reject_count += 1
+            elif self.signing.allow_unsigned_callback is not None:
+                accept_signature = self.signing.allow_unsigned_callback(self, msgId)
+                if accept_signature:
+                    self.signing.unsigned_count += 1
+                else:
+                    self.signing.reject_count += 1
+            if not accept_signature:
+                raise MAVError("Invalid signature")
+        return sig_ok
 
     def _decode_header(self, msgbuf: bytearray) -> Tuple[bytes, int, int, int, int, int, int, int, int, Optional[int]]:
         """decode the header of a MAVLink buffer, handling the SYSID32 and
@@ -1116,7 +1159,13 @@ class MAVLink(object):
             raise MAVError("invalid MAVLink message length. Got %u expected %u, msgId=%u headerlen=%u" % (len(msgbuf) - (headerlen + 2 + signature_len), mlen, msgId, headerlen))
 
         if mapkey not in mavlink_map:
-            return MAVLink_unknown(msgId, msgbuf)
+            sig_ok = self._verify_signature(msgbuf, signature_len, srcSystem, srcComponent, msgId)
+            unknown_msg = MAVLink_unknown(msgId, msgbuf)
+            unknown_msg._header = MAVLink_header(MAVLINK_MSG_ID_UNKNOWN, incompat_flags, compat_flags, mlen, seq, srcSystem, srcComponent, target_system or 0)
+            unknown_msg._signed = sig_ok
+            if unknown_msg._signed:
+                unknown_msg._link_id = msgbuf[-13]
+            return unknown_msg
 
         # decode the payload
         msgtype = mavlink_map[mapkey]
@@ -1136,32 +1185,7 @@ class MAVLink(object):
         if crc != crc2.crc and not MAVLINK_IGNORE_CRC:
             raise MAVError("invalid MAVLink CRC in msgID %u 0x%04x should be 0x%04x" % (msgId, crc, crc2.crc))
 
-        sig_ok = False
-        if signature_len == MAVLINK_SIGNATURE_BLOCK_LEN:
-            self.signing.sig_count += 1
-        if self.signing.secret_key is not None:
-            accept_signature = False
-            if signature_len == MAVLINK_SIGNATURE_BLOCK_LEN:
-                sig_ok = self.check_signature(msgbuf, srcSystem, srcComponent)
-                accept_signature = sig_ok
-                if sig_ok:
-                    self.signing.goodsig_count += 1
-                else:
-                    self.signing.badsig_count += 1
-                if not accept_signature and self.signing.allow_unsigned_callback is not None:
-                    accept_signature = self.signing.allow_unsigned_callback(self, msgId)
-                    if accept_signature:
-                        self.signing.unsigned_count += 1
-                    else:
-                        self.signing.reject_count += 1
-            elif self.signing.allow_unsigned_callback is not None:
-                accept_signature = self.signing.allow_unsigned_callback(self, msgId)
-                if accept_signature:
-                    self.signing.unsigned_count += 1
-                else:
-                    self.signing.reject_count += 1
-            if not accept_signature:
-                raise MAVError("Invalid signature")
+        sig_ok = self._verify_signature(msgbuf, signature_len, srcSystem, srcComponent, msgId)
 
         csize = msgtype.unpacker.size
         mbuf = msgbuf[headerlen : -(2 + signature_len)]
@@ -1237,9 +1261,12 @@ def generate_methods(outf, msgs):
             if f.enum:
                 field_info += ", values:%s" % f.enum
             field_info += ")"
+            # strip trailing whitespace from every line of multi-line
+            # descriptions so the generated docstring passes flake8
+            description = "\n".join(line.rstrip() for line in f.description.strip().splitlines())
             ret += "        %-18s        : %s %s\n" % (
                 f.name,
-                f.description.strip(),
+                description,
                 field_info,
             )
         return ret

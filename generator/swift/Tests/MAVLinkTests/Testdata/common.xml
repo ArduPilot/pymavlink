@@ -166,7 +166,7 @@
       </entry>
     </enum>
     <!-- WARNING: MAV_ACTION Enum is no longer supported - has been removed. Please use MAV_CMD -->
-    <enum name="MAV_MODE_FLAG">
+    <enum name="MAV_MODE_FLAG" bitmask="true">
       <description>These flags encode the MAV mode.</description>
       <entry value="128" name="MAV_MODE_FLAG_SAFETY_ARMED">
         <description>0b10000000 MAV safety set to armed. Motors are enabled / running / can start. Ready to fly.</description>
@@ -193,7 +193,7 @@
         <description>0b00000001 Reserved for future use.</description>
       </entry>
     </enum>
-    <enum name="MAV_MODE_FLAG_DECODE_POSITION">
+    <enum name="MAV_MODE_FLAG_DECODE_POSITION" bitmask="true">
       <description>These values encode the bit positions of the decode position. These values can be used to read the value of a flag bit by combining the base_mode variable with AND with the flag position value. The result will be either 0 or 1, depending on if the flag is set or not.</description>
       <entry value="128" name="MAV_MODE_FLAG_DECODE_POSITION_SAFETY">
         <description>First bit:  10000000</description>
@@ -396,7 +396,7 @@
         <description/>
       </entry>
     </enum>
-    <enum name="MAV_SYS_STATUS_SENSOR">
+    <enum name="MAV_SYS_STATUS_SENSOR" bitmask="true">
       <description>These encode the sensors whose status is sent as part of the SYS_STATUS message.</description>
       <entry value="1" name="MAV_SYS_STATUS_SENSOR_3D_GYRO">
         <description>0x01 3D gyro</description>
@@ -1737,7 +1737,7 @@
         <description>Useful non-operational messages that can assist in debugging. These should not occur during normal operation.</description>
       </entry>
     </enum>
-    <enum name="MAV_POWER_STATUS">
+    <enum name="MAV_POWER_STATUS" bitmask="true">
       <description>Power supply status flags (bitmask)</description>
       <entry value="1" name="MAV_POWER_STATUS_BRICK_VALID">
         <description>main brick power supply valid</description>
@@ -1776,7 +1776,7 @@
         <description>system shell</description>
       </entry>
     </enum>
-    <enum name="SERIAL_CONTROL_FLAG">
+    <enum name="SERIAL_CONTROL_FLAG" bitmask="true">
       <description>SERIAL_CONTROL flags (bitmask)</description>
       <entry value="1" name="SERIAL_CONTROL_FLAG_REPLY">
         <description>Set if this is a reply</description>
@@ -1926,7 +1926,7 @@
         <description>Roll: 315, Pitch: 315, Yaw: 315</description>
       </entry>
     </enum>
-    <enum name="MAV_PROTOCOL_CAPABILITY">
+    <enum name="MAV_PROTOCOL_CAPABILITY" bitmask="true">
       <description>Bitmask of (optional) autopilot capabilities (64 bit). If a bit is set, the autopilot supports this capability.</description>
       <entry value="1" name="MAV_PROTOCOL_CAPABILITY_MISSION_FLOAT">
         <description>Autopilot supports MISSION float message type.</description>
@@ -2087,7 +2087,7 @@
       <entry value="18" name="ADSB_EMITTER_TYPE_SERVICE_SURFACE"/>
       <entry value="19" name="ADSB_EMITTER_TYPE_POINT_OBSTACLE"/>
     </enum>
-    <enum name="ADSB_FLAGS">
+    <enum name="ADSB_FLAGS" bitmask="true">
       <description>These flags indicate status such as data validity of each data source. Set = data valid</description>
       <entry value="1" name="ADSB_FLAGS_VALID_COORDS"/>
       <entry value="2" name="ADSB_FLAGS_VALID_ALTITUDE"/>
@@ -2097,14 +2097,14 @@
       <entry value="32" name="ADSB_FLAGS_VALID_SQUAWK"/>
       <entry value="64" name="ADSB_FLAGS_SIMULATED"/>
     </enum>
-    <enum name="MAV_DO_REPOSITION_FLAGS">
+    <enum name="MAV_DO_REPOSITION_FLAGS" bitmask="true">
       <description>Bitmask of options for the MAV_CMD_DO_REPOSITION</description>
       <entry value="1" name="MAV_DO_REPOSITION_FLAGS_CHANGE_MODE">
         <description>The aircraft should immediately transition into guided. This should not be set for follow me applications</description>
       </entry>
     </enum>
     <!-- ESTIMATOR_STATUS_FLAGS - these values should be bit-and with the messages flags field to know if flag has been set -->
-    <enum name="ESTIMATOR_STATUS_FLAGS">
+    <enum name="ESTIMATOR_STATUS_FLAGS" bitmask="true">
       <description>Flags in EKF_STATUS message</description>
       <entry name="ESTIMATOR_ATTITUDE" value="1">
         <description>True if the attitude estimate is good</description>
@@ -2153,7 +2153,7 @@
       </entry>
     </enum>
     <!-- GPS_INPUT ignore flags enum -->
-    <enum name="GPS_INPUT_IGNORE_FLAGS">
+    <enum name="GPS_INPUT_IGNORE_FLAGS" bitmask="true">
       <entry name="GPS_INPUT_IGNORE_FLAG_ALT" value="1">
         <description>ignore altitude field</description>
       </entry>

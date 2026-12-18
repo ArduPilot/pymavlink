@@ -55,9 +55,9 @@ def main():
     login = None
     logout = None
     if args.login:
-        login = open(args.login, "w")
+        login = open(args.login, "wb")
     if args.logout:
-        logout = open(args.logout, "w")
+        logout = open(args.logout, "wb")
 
     while True:
         try:

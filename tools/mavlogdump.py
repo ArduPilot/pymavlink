@@ -7,6 +7,7 @@ of a series of MAVLink packets, each with a 64 bit timestamp
 header. The timestamp is in microseconds since 1970 (unix epoch)
 '''
 import array
+import csv
 import fnmatch
 import json
 import os
@@ -36,7 +37,7 @@ parser.add_argument("--types", default=None, help="types of messages (comma sepa
 parser.add_argument("--nottypes", default=None, help="types of messages not to include (comma separated with wildcard)")
 parser.add_argument("--mat_file", dest="mat_file", help="Output file path for MATLAB file output. Only applies when --format=mat")
 parser.add_argument("-c", "--compress", action='store_true', help="Compress .mat file data")
-parser.add_argument("--dialect", default="ardupilotmega", help="MAVLink dialect")
+parser.add_argument("--dialect", default=os.environ.get("MAVLINK_DIALECT", "all"), help="MAVLink dialect, default $MAVLINK_DIALECT or all")
 parser.add_argument("--zero-time-base", action='store_true', help="use Z time base for DF logs")
 parser.add_argument("--no-bad-data", action='store_true', help="Don't output corrupted messages")
 parser.add_argument("--show-source", action='store_true', help="Show source system ID and component ID")
@@ -146,7 +147,27 @@ def reduce_rate_msg(m, reduction_rate):
     return True
 
 if args.csv_sep == "tab":
-    args.csv_sep = ","
+    args.csv_sep = "\t"
+
+class CsvOutput:
+    def write(self, record):
+        # Let csv.writer quote both CR and LF in fields, then replace only the row ending.
+        return sys.stdout.write(record[:-2] + "\n")
+
+
+csv_writer = None
+if args.format == 'csv' and len(args.csv_sep) == 1 and args.csv_sep not in ('"', "\r", "\n"):
+    sys.stdout.reconfigure(newline="")
+    csv_writer = csv.writer(CsvOutput(), delimiter=args.csv_sep, lineterminator="\r\n")
+
+
+def write_csv_row(row):
+    '''Write a CSV row, retaining the literal output for nonstandard separators.'''
+    if csv_writer is None:
+        print(args.csv_sep.join(row))
+    else:
+        csv_writer.writerow(row)
+
 
 # swiped from DFReader.py
 def to_string(s):
@@ -184,7 +205,7 @@ if istlog and args.format == 'csv': # we know our fields from the get-go
         sys.exit(1)
 
     # The first line output are names for all columns
-    print(args.csv_sep.join(fields))
+    write_csv_row(fields)
 
 if (isbin or islog) and args.format == 'csv': # need to accumulate columns from message
     if types is None or len(types) != 1:
@@ -226,7 +247,7 @@ while True:
     if (isbin or islog) and m_type == "FMT" and args.format == 'csv':
         if m.Name == types[0]:
             fields += m.Columns.split(',')
-            print(args.csv_sep.join(fields))
+            write_csv_row(fields)
 
     if args.reduce and reduce_msg(m_type, args.reduce):
         continue
@@ -326,7 +347,7 @@ while True:
         else:
             csv_out = [str(data[y.split('.')[-1]]) if y.split('.')[0] == m_type and y.split('.')[-1] in data else "" for y in fields]
         csv_out[0] = "{:.8f}".format(timestamp)
-        print(args.csv_sep.join(csv_out))
+        write_csv_row(csv_out)
 
     # MAT format outputs data to a .mat file specified through the
     # --mat_file option

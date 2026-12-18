@@ -50,7 +50,7 @@ class MAVMerge(object):
                 m1 = mlog1.recv_match()
             else:
                 self.emit_message(m2)
-                m2 = mlog1.recv_match()
+                m2 = mlog2.recv_match()
 
 
 if __name__ == '__main__':

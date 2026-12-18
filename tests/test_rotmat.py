@@ -5,7 +5,7 @@
 Unit tests for the rotmat library
 """
 
-from math import radians, degrees
+from math import radians, degrees, isnan
 import unittest
 import random
 import numpy as np
@@ -52,6 +52,19 @@ class VectorTest(unittest.TestCase):
         np.testing.assert_almost_equal(v2.length(), 4.358898943540674)
         assert v2.normalized().close(Vector3(0.23, 0.69, 0.69), tol=1e-2)
         np.testing.assert_almost_equal(v1.angle(v2), 1.693733631245806)
+
+    def test_angle_parallel(self):
+        """angle() of (anti)parallel vectors, where rounding puts the cosine outside [-1, 1]"""
+        v = Vector3(1, 1, 1)
+        assert v.angle(v) == 0.0
+        np.testing.assert_almost_equal(v.angle(-v), np.pi)
+        v = Vector3(-406.1404132257651, -471.65252347799367, 335.7651039198697)
+        np.testing.assert_almost_equal(v.angle(v * 4.384393972260028), 0.0)
+        m = Matrix3()
+        m.from_two_vectors(Vector3(1, 1, 1), Vector3(2, 2, 2))
+        assert m.close(Matrix3())
+        # NaN must not be clamped into a valid angle
+        assert isnan(Vector3(float('nan'), 0, 0).angle(v))
 
 
 class MatrixTest(unittest.TestCase):
@@ -162,6 +175,16 @@ class MatrixTest(unittest.TestCase):
         diff = v1 - v2
         assert diff.length() < 1.0e-12
 
+    def test_euler312_roll_limit(self):
+        '''to_euler312() at +90 deg of roll, where c.y rounds to just above 1'''
+        m = Matrix3()
+        m.from_euler312(1.4059239223721185, 0, 0)
+        m2 = Matrix3()
+        m2.from_euler312(0.16487240442277806, 0, 0)
+        m = m * m2
+        (r, p, y) = m.to_euler312()
+        np.testing.assert_almost_equal(degrees(r), 90.0)
+
     def test_matrixops(self):
         m1 = Matrix3(Vector3(1, 0, 0), Vector3(1, 5, 0), Vector3(1, 0, -7))
 
@@ -184,6 +207,15 @@ class MatrixTest(unittest.TestCase):
                                          Vector3(0.00, 1.00, 0.00),
                                          Vector3(-0.71, 0.00, 0.71)), tol=1e-2)
 
+    def test_rotation_roll_90_pitch_68_yaw_293(self):
+        '''check rotation 38 against the matrix in AP_Math rotate()'''
+        v = Vector3(1, 2, 3).rotate_by_id(38)
+        # x, y, z from Vector3<T>::rotate(ROTATION_ROLL_90_PITCH_68_YAW_293)
+        x = 0.14303897231223747 * 1 + 0.36877648650320383 * 2 - 0.9184463813430871 * 3
+        y = -0.3321327777966474 * 1 - 0.8562894214664188 * 2 - 0.3955455025629652 * 3
+        z = -0.9323238012155122 * 1 + 0.3616245700820924 * 2 + 0.0 * 3
+        assert v.close(Vector3(x, y, z), tol=1e-12)
+
     def test_two_vectors(self):
         '''test the from_two_vectors() method'''
         for i in range(100):
@@ -195,6 +227,25 @@ class MatrixTest(unittest.TestCase):
             diff = v3.normalized() - v2.normalized()
             (r, p, y) = m.to_euler()
             assert diff.length() < 0.001
+
+    def test_two_vectors_opposite(self):
+        '''test from_two_vectors() with vectors in opposite directions'''
+        for v1 in [Vector3(1, 0, 0), Vector3(1, 1, 0), Vector3(0, 0, 1),
+                   Vector3(0, 0, -2), Vector3(1, 0.2, -3),
+                   Vector3(-406.1404132257651, -471.65252347799367, 335.7651039198697)]:
+            for k in [-1, -0.37, -4.384393972260028]:
+                v2 = v1 * k
+                m = Matrix3()
+                m.from_two_vectors(v1, v2)
+                v3 = m * v1
+                assert (v3.normalized() - v2.normalized()).length() < 1e-6
+                # the result is still a rotation
+                assert (m * m.transposed()).close(Matrix3())
+                assert abs(m.determinant() - 1) < 1e-9
+        # a horizontal vector is still turned around by a yaw of 180 degrees
+        m = Matrix3()
+        m.from_two_vectors(Vector3(1, 1, 0), Vector3(-1, -1, 0))
+        assert m.close(Matrix3(Vector3(-1, 0, 0), Vector3(0, -1, 0), Vector3(0, 0, 1)))
 
 
 class LinePlaneTest(unittest.TestCase):

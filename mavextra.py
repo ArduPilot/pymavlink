@@ -559,9 +559,9 @@ def _distance_two(MSG1, MSG2, horizontal=True):
     return sqrt(ground_dist**2 + (alt2-alt1)**2)
 
 def distance_two(MSG1, MSG2, horizontal=True):
-    '''distance between two points'''
+    '''distance in metres, including altitude separation if horizontal is False'''
     try:
-        return _distance_two(MSG1, MSG2)
+        return _distance_two(MSG1, MSG2, horizontal=horizontal)
     except Exception as ex:
         print(ex)
         return None

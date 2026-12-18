@@ -40,7 +40,7 @@ MAXIMUM_INCLUDE_FILE_NESTING = 5
 
 # List the supported languages. This is done globally because it's used by the GUI wrapper too
 # Right now, 'JavaScript' ~= 'JavaScript_Stable', in the future it may be made equivalent to 'JavaScript_NextGen'
-supportedLanguages = ["Ada", "C", "CS", "Erlang", "JavaScript", "JavaScript_Stable","JavaScript_NextGen", "TypeScript", "Python3", "Python", "Lua", "WLua", "ObjC", "Spin2", "Swift", "Java", "C++11"]
+supportedLanguages = ["Ada", "C", "CS", "Erlang", "JavaScript", "JavaScript_Stable","JavaScript_NextGen", "TypeScript", "Python3", "Python", "Lua", "WLua", "ObjC", "Spin2", "Swift", "Java", "C++11", "Rust"]
 
 
 def mavgen(opts, args):
@@ -174,6 +174,7 @@ def mavgen(opts, args):
                         x.message_target_system_ofs.update(ix.message_target_system_ofs)
                         x.message_target_component_ofs.update(ix.message_target_component_ofs)
                         x.message_names.update(ix.message_names)
+                        x.defined_message_ids.update(ix.defined_message_ids)
                         x.largest_payload = max(x.largest_payload, ix.largest_payload)
                         break
 
@@ -234,19 +235,40 @@ def mavgen(opts, args):
         print("Parsing %s" % fname)
         xml.append(mavparse.MAVXML(fname, opts.wire_protocol))
 
+    # the dialects asked for, before their includes are added
+    dialects = list(xml)
+
     # expand includes
     if not expand_includes():
         return False
     update_includes()
+
+    # a dialect is a set of messages: refuse one which defines none,
+    # not even through its includes, rather than generate empty message
+    # tables. One whose messages MAVLink 1 can't carry is still a dialect.
+    for x in dialects:
+        if len(x.defined_message_ids) == 0:
+            print("ERROR: %s defines no messages, not even through its includes, so it is not a dialect" %
+                  x.filename, file=sys.stderr)
+            return False
 
     print("Found %u MAVLink message types in %u XML files" % (
         mavparse.total_msgs(xml), len(xml)))
 
     # convert language option to lowercase and validate
     opts.language = opts.language.lower()
+
+    # The single-file generators (Python, JavaScript, WLua) open opts.output
+    # directly, so create its parent folder like the directory-based ones do
+    output_parent = os.path.dirname(opts.output)
+    if output_parent:
+        os.makedirs(output_parent, exist_ok=True)
     if opts.language == 'python3' or opts.language == 'python':
         from . import mavgen_python
         mavgen_python.generate(opts.output, xml)
+    elif opts.language == 'rust':
+        from . import mavgen_rust
+        mavgen_rust.generate(opts.output, xml)
     elif opts.language == 'c':
         from . import mavgen_c
         mavgen_c.generate(opts.output, xml)
