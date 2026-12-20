@@ -601,6 +601,18 @@ class RallyTest(unittest.TestCase):
         self.assertEqual(loader.count(), 1)
         self.assertEqual(loader.wp(0).z, 100)
 
+    def test_rally_load_leading_blank_line(self):
+        '''a blank line before the first RALLY line does not hide the
+        legacy rally format'''
+        loader = mavwp.MissionItemProtocol_Rally()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rally_filepath = os.path.join(tmpdir, "rally.txt")
+            with open(rally_filepath, "w") as f:
+                f.write("\nRALLY 40.071553\t-105.229401\t100.000000\t40.000000\t0.000000\t0\n")
+            loader.load(rally_filepath)
+        self.assertEqual(loader.count(), 1)
+        self.assertEqual(loader.wp(0).command, mavutil.mavlink.MAV_CMD_NAV_RALLY_POINT)
+
     def test_rally_load_plan(self):
         '''test loading rally points from a QGroundControl .plan file'''
         loader = mavwp.MissionItemProtocol_Rally()
@@ -694,6 +706,37 @@ class FenceTest(unittest.TestCase):
         self.assertEqual(breach_return.command, mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT)
         self.assertEqual(breach_return.frame, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT)
         self.assertEqual((breach_return.x, breach_return.y, breach_return.z), (-35.3615, 149.1655, 30))
+
+    def test_fence_load_leading_blank_and_comment_lines(self):
+        '''blank/comment lines before the first fence point are skipped,
+        as they are between points'''
+        points = ("-35.363720\t149.163651\n"
+                  "-35.358795\t149.164734\n"
+                  "-35.359211\t149.160767\n"
+                  "-35.368622\t149.162750\n"
+                  "-35.368279\t149.166870\n")
+        loader = mavwp.MissionItemProtocol_Fence()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filename = os.path.join(tmpdir, "fence.txt")
+            with open(filename, "w") as f:
+                f.write("\n# a comment\n\n" + points)
+            loader.load(filename)
+        self.assertEqual(loader.count(), 4)
+        self.assertEqual(loader.wp(0).command,
+                         mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT)
+
+    def test_fence_load_insufficient_points(self):
+        '''a fence file with too few points is an error, not a silent
+        no-op that leaves the previous fence in place'''
+        loader = mavwp.MissionItemProtocol_Fence()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            filename = os.path.join(tmpdir, "fence.txt")
+            with open(filename, "w") as f:
+                f.write("-35.363720\t149.163651\n"
+                        "-35.358795\t149.164734\n")
+            with self.assertRaises(mavwp.MAVFenceError):
+                loader.load(filename)
+        self.assertEqual(loader.count(), 0)
 
     def test_fence_load_plan_home_circle(self):
         '''a home-centred circle is centred on the vehicle's home'''

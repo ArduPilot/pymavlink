@@ -625,17 +625,13 @@ class MAVWPLoader(MissionItemProtocol):
 
 
 def get_first_line_from_file(filename):
-    '''return line from filename that doesn't start with a #'''
-    f = open(filename, mode='r')
-    while True:
-        line = f.readline().strip()
-        if len(line) == 0:
-            return None
-        if not line.startswith("#"):
-            break
-
-    f.close()
-    return line
+    '''return first line from filename that isn't blank or a # comment'''
+    with open(filename, mode='r') as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                return line
+    return None
 
 class MissionItemProtocol_Fence(MissionItemProtocol):
     '''New mission-item-protocol-based class for sending fence points to
@@ -716,8 +712,9 @@ class MissionItemProtocol_Fence(MissionItemProtocol):
         # at least 3 vertex points
         # 1 closing point
         if len(points) < 5:
-            print("Insufficient points in file")
-            return
+            raise MAVFenceError(
+                "Insufficient points in file: %u (need a return point, at "
+                "least 3 fence points and a closing point)" % len(points))
 
         items = []
         # return point:
