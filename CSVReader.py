@@ -57,11 +57,22 @@ class CSVMessage(object):
 
     def __getattr__(self, field):
         '''override field getter'''
+        # __getattr__ must raise AttributeError for anything it cannot
+        # provide, or hasattr()/getattr(..., default) on optional
+        # attributes (e.g. _timestamp_monotonic) raise instead.
+        fmt = self.__dict__.get('fmt')
+        if fmt is None:
+            raise AttributeError(field)
         if field == '_timestamp':
-            if self.fmt.timestamp_expression is not None:
-                return mavexpression.evaluate_expression(self.fmt.timestamp_expression, self.fmt.messages)
+            if fmt.timestamp_expression is not None:
+                return mavexpression.evaluate_expression(fmt.timestamp_expression, fmt.messages)
+            if not self.line:
+                raise AttributeError(field)
             return int(self.line[0])
-        return self.line[self.fmt.field_offset[field]]
+        offset = fmt.field_offset.get(field)
+        if offset is None or offset >= len(self.line):
+            raise AttributeError(field)
+        return self.line[offset]
 
 class CSVFormat(object):
     def __init__(self, headings, messages, timestamp_expression=None):
@@ -185,10 +196,14 @@ class CSVReader(object):
     def _parse_next(self):
         '''read one message, returning it as an object'''
 
-        try:
-            line = next(self.reader)
-        except StopIteration:
-            return None
+        while True:
+            try:
+                line = next(self.reader)
+            except StopIteration:
+                return None
+            # skip blank lines, which the csv module yields as []
+            if line and any(entry.strip() for entry in line):
+                break
 
         m = CSVMessage(self.message_type, self.fmt, line)
 
