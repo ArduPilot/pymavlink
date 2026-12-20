@@ -34,11 +34,8 @@ def in_list(p, lst):
 
 def vstring(v):
     s = str(v)
-    if s.find('.'):
-        while s[-1] == '0':
-            s = s[:-1]
-    if s[-1] == '.':
-        s = s[:-1]
+    if '.' in s and 'e' not in s and 'E' not in s:
+        s = s.rstrip('0').rstrip('.')
     return s
 
 for p in p2:
