@@ -112,3 +112,29 @@ def test_gpx_uses_pos_timestamp_without_reusing_gps_motion(tmp_path, with_gps):
     )
     assert pos.find("{*}course") is None
     assert pos.find("{*}speed") is None
+
+
+def test_gpx_omits_unknown_course_and_speed(tmp_path):
+    log = tmp_path / "track.tlog"
+    with log.open("wb") as output:
+        writer = mavutil.mavlink.MAVLink(output)
+        # UINT16_MAX vel/cog/hdg mean unknown, not 655.35 m/s or degrees.
+        output.write(struct.pack(">Q", 1704069000 * 1000000))
+        writer.gps_raw_int_send(0, 3, 10000000, 20000000, 1000, 0, 0, 65535, 65535, 8)
+        output.write(struct.pack(">Q", 1704069001 * 1000000))
+        writer.global_position_int_send(0, 11000000, 21000000, 1100, 100, 100, 0, 0, 65535)
+        # Known values, including zero speed, are still written.
+        output.write(struct.pack(">Q", 1704069002 * 1000000))
+        writer.gps_raw_int_send(0, 3, 12000000, 22000000, 1200, 0, 0, 0, 9000, 8)
+
+    tool = Path(__file__).resolve().parents[1] / "tools" / "mavtogpx.py"
+    subprocess.run([sys.executable, str(tool), str(log)], check=True, capture_output=True)
+
+    points = ET.parse(log.with_suffix(".tlog.gpx")).findall(".//{*}trkpt")
+    assert len(points) == 3
+    assert points[0].find("{*}course") is None
+    assert points[0].find("{*}speed") is None
+    assert points[1].find("{*}course") is None
+    assert float(points[1].findtext("{*}speed")) == 1.0
+    assert float(points[2].findtext("{*}course")) == 90.0
+    assert float(points[2].findtext("{*}speed")) == 0.0

@@ -72,8 +72,9 @@ def mav_to_gpx(infilename, outfilename, display_types=None):
             lat = m.lat/1.0e7
             lon = m.lon/1.0e7
             alt = m.alt/1.0e3
-            v = m.vel/100.0
-            hdg = m.cog/100.0
+            # UINT16_MAX means the speed/course is unknown.
+            v = None if m.vel == 65535 else m.vel/100.0
+            hdg = None if m.cog == 65535 else m.cog/100.0
             timestamp = m._timestamp
             fix = m.fix_type
         elif m.get_type() == 'GLOBAL_POSITION_INT':
@@ -81,7 +82,8 @@ def mav_to_gpx(infilename, outfilename, display_types=None):
             lon = m.lon/1.0e7
             alt = m.alt/1.0e3
             v = math.sqrt(m.vx**2+m.vy**2)/100.0  # nb. 2D?!
-            hdg = m.hdg/100.0
+            # UINT16_MAX means the heading is unknown.
+            hdg = None if m.hdg == 65535 else m.hdg/100.0
             timestamp = m._timestamp
             # fix = m.fix_type
         elif m.get_type() == 'GPS' or m.get_type() == 'GPS2':
