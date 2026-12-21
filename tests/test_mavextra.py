@@ -55,7 +55,7 @@ def test_mag_field_df_offsets_and_soft_iron():
     mag = SimpleNamespace(MagX=3.0, MagY=4.0, MagZ=0.0, OfsX=1.0, OfsY=1.0, OfsZ=0.0)
 
     assert mavextra.mag_field_df(mag) == pytest.approx(5.0)
-    assert mavextra.mag_field_df(mag, ofs=(1.0, 1.0, 0.0)) == pytest.approx(5.0)
+    assert mavextra.mag_field_df(mag, ofs=(1.0, 2.0, 0.0)) == pytest.approx(hypot(3.0, 5.0))
     assert mavextra.mag_field_df(
         mag,
         ofs=(1.0, 1.0, 0.0),
