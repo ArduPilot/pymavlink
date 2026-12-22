@@ -4,6 +4,16 @@ module for loading/saving sets of mavlink parameters
 import fnmatch, math, time, struct
 from pymavlink import mavutil
 
+def parse_param_value(value):
+    '''parse a parameter value, accepting decimal and signed hex forms'''
+    if isinstance(value, str):
+        text = value.strip()
+        lowered = text.lower()
+        if lowered.startswith(('0x', '-0x', '+0x')):
+            return int(text, 16)
+        return float(text)
+    return float(value)
+
 class MAVParmDict(dict):
     def __init__(self, *args):
         dict.__init__(self, args)
@@ -47,10 +57,7 @@ class MAVParmDict(dict):
                 return False
             numeric_value, = struct.unpack(">f", vstr)
         else:
-            if isinstance(value, str) and value.lower().startswith('0x'):
-                numeric_value = int(value[2:], 16)
-            else:
-                numeric_value = float(value)
+            numeric_value = parse_param_value(value)
 
         while retries > 0 and not got_ack:
             retries -= 1
@@ -110,15 +117,16 @@ class MAVParmDict(dict):
                 print("Invalid line: %s" % line)
                 continue
             # some parameters should not be loaded from files
-            if use_excludes and a[0] in self.exclude_load:
+            if use_excludes and a[0].upper() in [str(e).upper() for e in self.exclude_load]:
                 continue
             if not fnmatch.fnmatch(a[0].upper(), wildcard.upper()):
                 continue
             value = a[1].strip()
-            if isinstance(value, str) and value.lower().startswith('0x'):
-                numeric_value = int(value[2:], 16)
-            else:
-                numeric_value = float(value)
+            try:
+                numeric_value = parse_param_value(value)
+            except ValueError:
+                print("Invalid line: %s" % line)
+                continue
 
             if mav is not None:
                 if check:

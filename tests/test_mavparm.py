@@ -7,6 +7,7 @@ Unit tests for the mavparm library
 
 import unittest
 import os
+import tempfile
 
 from pymavlink import mavparm
 
@@ -47,6 +48,29 @@ class MAVParmDictTest(unittest.TestCase):
         
         
         
+    def test_load_invalid_lines(self):
+        """Invalid values are skipped, later parameters still load"""
+        with tempfile.NamedTemporaryFile('w', suffix='.parm', delete=False) as f:
+            f.write("GOOD_PARAM 1.5\n")
+            f.write("BAD_PARAM notanumber\n")
+            f.write("BAD_HEX 0xZZ\n")
+            f.write("LATER_PARAM 2.5\n")
+            f.write("NEG_HEX -0x10\n")
+            f.write("format_version 3\n")
+            filename = f.name
+        try:
+            parms = mavparm.MAVParmDict()
+            assert parms.load(filename)
+        finally:
+            os.remove(filename)
+
+        assert parms['GOOD_PARAM'] == 1.5
+        assert parms['LATER_PARAM'] == 2.5
+        assert parms['NEG_HEX'] == -16
+        assert 'BAD_PARAM' not in parms
+        assert 'BAD_HEX' not in parms
+        assert 'format_version' not in parms
+
     def test_showdiff(self):
         """Test show and diff functions"""
         self.parms.save('prms.txt')
