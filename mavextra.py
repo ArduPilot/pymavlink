@@ -911,7 +911,7 @@ class DCM_State(object):
 
     def update(self, gyro, accel, mag, GPS):
         if self.gyro != gyro or self.accel != accel:
-            delta_angle = old_div((gyro+self.omega_I), self.rate)
+            delta_angle = (gyro+self.omega_I) / self.rate
             self.dcm.rotate(delta_angle)
             correction = self.last_delta_angle % delta_angle
             #print (delta_angle - self.last_delta_angle) * 58.0
@@ -1478,7 +1478,7 @@ def earth_field_error(GPS,NKF2):
 
 def distance_home_df(GPS,ORGN):
     '''distance from home origin'''
-    return distance_two(GPS_RAW, first_fix)
+    return distance_two(GPS, ORGN)
 
 def airspeed_estimate(GLOBAL_POSITION_INT,WIND):
     '''estimate airspeed'''

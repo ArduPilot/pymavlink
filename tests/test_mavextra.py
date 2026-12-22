@@ -34,6 +34,33 @@ def test_distance_two_combines_ground_and_vertical_separation():
         hypot(ground_distance, 100.0))
 
 
+def test_distance_home_df_uses_gps_and_origin():
+    positions = {
+        "GPS": SimpleNamespace(Lat=0.0, Lng=0.001, Alt=600.0),
+        "ORGN": SimpleNamespace(Lat=0.0, Lng=0.0, Alt=580.0),
+    }
+    ground_distance = 6371000 * radians(0.001)
+
+    assert mavextra.distance_home_df(
+        positions["GPS"], positions["ORGN"]) == pytest.approx(ground_distance)
+    assert mavexpression.evaluate_expression(
+        "distance_home_df(GPS, ORGN)", positions) == pytest.approx(ground_distance)
+
+
+def test_dcm_update_integrates_gyro(monkeypatch):
+    monkeypatch.setattr(mavextra, "dcm_state", None)
+    att = SimpleNamespace(Roll=0.0, Pitch=0.0, Yaw=90.0)
+    imu = SimpleNamespace(GyrX=0.01, GyrY=0.0, GyrZ=0.0, AccX=0.0, AccY=0.0, AccZ=-9.8)
+    mag = SimpleNamespace(MagX=200.0, MagY=0.0, MagZ=-400.0)
+
+    state = mavextra.DCM_update(imu, att, mag, None)
+
+    # one step at the default 50 Hz rate
+    assert state.roll == pytest.approx(0.01 / 50)
+    assert state.pitch == pytest.approx(0.0)
+    assert state.yaw == pytest.approx(radians(90))
+
+
 def test_distance_two_in_flight_log_expression():
     positions = {
         "GPS1": SimpleNamespace(Lat=37.0, Lng=-122.0, Alt=0.0),
