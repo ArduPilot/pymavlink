@@ -274,7 +274,7 @@ def mavgen(opts, args):
         mavgen_c.generate(opts.output, xml)
     elif opts.language == 'lua':
         from . import mavgen_lua
-        mavgen_lua.generate(opts.output, xml)
+        mavgen_lua.generate(opts.output, xml, getattr(opts, 'lua_decode_frame_only', False))
     elif opts.language == 'wlua':
         from . import mavgen_wlua
         mavgen_wlua.generate(opts.output, xml)
@@ -321,12 +321,13 @@ def mavgen(opts, args):
 
 # build all the dialects in the dialects subpackage
 class Opts(object):
-    def __init__(self, output, wire_protocol=DEFAULT_WIRE_PROTOCOL, language=DEFAULT_LANGUAGE, validate=DEFAULT_VALIDATE, strict_units=DEFAULT_STRICT_UNITS):
+    def __init__(self, output, wire_protocol=DEFAULT_WIRE_PROTOCOL, language=DEFAULT_LANGUAGE, validate=DEFAULT_VALIDATE, strict_units=DEFAULT_STRICT_UNITS, lua_decode_frame_only=False):
         self.wire_protocol = wire_protocol
         self.language = language
         self.output = output
         self.validate = validate
         self.strict_units = strict_units
+        self.lua_decode_frame_only = lua_decode_frame_only
 
 
 def mavgen_python_dialect(dialect, wire_protocol):

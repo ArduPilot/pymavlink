@@ -3,7 +3,8 @@
 Run from the pymavlink checkout with its parent on `PYTHONPATH`:
 
 ```sh
-PYTHONPATH=.. python3 -m pytest -q tests/test_sysid32.py tests/test_sysid32_generators.py
+PYTHONPATH=.. python3 -m pytest -q tests/test_sysid32.py tests/test_sysid32_generators.py \
+  tests/test_mavgen_lua_decode_frame.py
 ```
 
 The Python tests generate independent wire fixtures, including valid inner MAVLink
@@ -18,7 +19,7 @@ signatures. Optional compilers/runtimes are detected and reported as skips.
 | C | Encode/decode, wide targets derived from payload target fields | GCC |
 | Python/Python3 | Encode/decode, wide targets derived from payload target fields | Python |
 | JavaScript_NextGen | Encode/decode, wide targets derived from payload target fields | Node |
-| Lua | Decode C message structures; explicit layout selection for reduced payload buffers | Lua 5.3/5.4 shared library |
+| Lua | Decode C message structures, explicit layout selection for reduced payload buffers; `decode_frame` decodes a wire frame | Lua 5.3/5.4 shared library |
 | C++11 | Full-width typed targets; `Message::pack()` uses the C extended-header finalizer | G++ |
 | ObjC | Full-width source and target properties using the C framing implementation | Apple Foundation/ARC; GNUstep syntax check |
 | Java | Encode/decode full-width IDs, including signatures and replay checks | JDK |
@@ -173,6 +174,38 @@ Lua's `decode(message, message_map, wide_sysid)` and
 layout is independent of the packet's SYSID32 flag. Omit the argument only for
 the default full-size layouts; reduced `MAVLINK_MAX_PAYLOAD_LEN` values can make
 the layouts indistinguishable by size and must specify it.
+
+`decode_frame(frame, msg_map)` decodes a message from its MAVLink 1 or 2 wire frame
+instead of a C structure, so it does not depend on either layout and needs no layout
+argument. It handles the 32 bit system and target headers and the signature block
+(passed through, not verified), checks the CRC over the frame as received, and restores
+trailing zero bytes dropped by MAVLink 2. A message module without a `crc_extra` is
+rejected (nil), since its frame cannot be checked.
+
+Add `--wire-protocol=2.0` to the `mavgen.py` command, the default of 1.0 leaves out the MAVLink 2
+extension fields and the message IDs above 255. The `--output` path as given must contain `modules`, for example `--output=modules/MAVLink`, otherwise the generator prints an error and leaves an empty `mavlink_msgs.lua`. `mavgen.py --lang=Lua --lua-decode-frame-only` leaves `decode()`, `decode_header()` and
+`sysid32_layout()` out of `mavlink_msgs.lua`, for scripts that use `receive_message()` and
+`decode_frame` and no longer need the C structure from `receive_chan()`. The message files are
+the same, and `get_msgid()`, `generateCRC()` and `encode()` remain.
+
+Notes on the result:
+
+- The frame header fields (`protocol_version`, `payload_length`, `incompat_flags`,
+  `compat_flags`, `seq`, `sysid`, `compid`, `msgid`, `target_sysid`, `signature` and
+  `checksum`) are in the `header` sub table, so a payload field with the same name
+  (`seq` in PING, MISSION_CURRENT and MISSION_ITEM_INT, `payload_length` in TUNNEL) does
+  not replace one. A message field named `header` would replace the table, so the Lua
+  generator rejects it. `decode()` returns the header fields at the top level and does
+  replace them.
+- A message module named in `msg_map` that is not installed raises an error from
+  `require()`, it does not return nil.
+- A 32 bit target system from the header is returned as `header.target_sysid`. The payload
+  `target_system` keeps the byte on the wire (255 for a target above 255), so route on
+  `header.target_sysid` when it is present.
+- On a Lua with 32 bit integers (ArduPilot) a uint64 value above 2^32-1, such as
+  SYSTEM_TIME.time_unix_usec, or an int64 outside the int32 range raises an error, and
+  uint64 values from 2^31 read as negative. A system ID of 0xFFFFFFFF reads as -1, and
+  doubles round to float precision.
 
 ## C ABI compatibility
 
