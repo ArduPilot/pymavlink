@@ -41,15 +41,15 @@ def generate(directory, language, protocol='2.0', xml=XML):
     return directory
 
 
-def frame(flags=0, payload=None, source=42, target=7, msgid=0, extra=50, v1=False):
+def frame(flags=0, payload=None, source=42, target=7, msgid=0, extra=50, v1=False, seq=0, compat=0, compid=11):
     if payload is None:
         payload = struct.pack('<IBBBBB', 0, 2, 3, 81, 4, 3)
     if v1:
-        header = struct.pack('<BBBBBB', 254, len(payload), 0, source, 11, msgid)
+        header = struct.pack('<BBBBBB', 254, len(payload), seq, source, compid, msgid)
     else:
-        header = struct.pack('<BBBBB', 253, len(payload), flags, 0, 0)
+        header = struct.pack('<BBBBB', 253, len(payload), flags, compat, seq)
         header += struct.pack('<I' if flags & 2 else '<B', source)
-        header += bytes([11]) + msgid.to_bytes(3, 'little')
+        header += bytes([compid]) + msgid.to_bytes(3, 'little')
         if flags & 4:
             header += struct.pack('<I', target)
     packet = header + payload
