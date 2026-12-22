@@ -359,5 +359,139 @@ class DuplicateEnumEntryNameTest(unittest.TestCase):
         self.assertFalse(check_duplicates([child, parent]))
 
 
+class EmptyAttributeTest(unittest.TestCase):
+    """
+    Required identifier and numeric XML attributes must not be empty or
+    whitespace-only, while deprecated/superseded metadata attributes may
+    remain empty (e.g. replaced_by="" in common.xml).
+    """
+
+    def write_xml(self, directory, content):
+        path = os.path.join(directory, "test.xml")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(content)
+        return path
+
+    def test_empty_and_whitespace_field_name_rejected(self):
+        """Empty or blank field name fails in both MAVXML and mavgen --no-validate"""
+        for bad_name in ("", "   "):
+            xml_text = (
+                '<?xml version="1.0"?>\n'
+                '<mavlink>\n'
+                '  <messages>\n'
+                '    <message id="500" name="TEST_MESSAGE">\n'
+                '      <description>test</description>\n'
+                '      <field type="uint16_t" name="data1">Some data</field>\n'
+                f'      <field type="uint16_t" name="{bad_name}"></field>\n'
+                '      <field type="uint16_t" name="data3"></field>\n'
+                '    </message>\n'
+                '  </messages>\n'
+                '</mavlink>\n'
+            )
+            with self.subTest(name=bad_name):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = self.write_xml(directory, xml_text)
+                    with self.assertRaises(MAVParseError) as ctx:
+                        MAVXML(path, PROTOCOL_2_0)
+                    self.assertIn(f'empty field "name" attribute at {path}:7', str(ctx.exception))
+
+                    out_dir = os.path.join(directory, "out")
+                    opts = mavgen.Opts(out_dir, wire_protocol=PROTOCOL_2_0, language="C", validate=False)
+                    with self.assertRaises(MAVParseError) as ctx:
+                        mavgen.mavgen(opts, [path])
+                    self.assertIn(f'empty field "name" attribute at {path}:7', str(ctx.exception))
+
+    def test_empty_required_code_attrs_rejected(self):
+        """Empty identifier or numeric attributes report file and line in MAVParseError"""
+        cases = [
+            (
+                'empty message "name" attribute',
+                4,
+                '<?xml version="1.0"?>\n<mavlink>\n  <messages>\n'
+                '    <message id="1" name="">\n'
+                '      <field type="uint8_t" name="a"/>\n'
+                '    </message>\n  </messages>\n</mavlink>\n',
+            ),
+            (
+                'empty message "id" attribute',
+                4,
+                '<?xml version="1.0"?>\n<mavlink>\n  <messages>\n'
+                '    <message id="" name="M">\n'
+                '      <field type="uint8_t" name="a"/>\n'
+                '    </message>\n  </messages>\n</mavlink>\n',
+            ),
+            (
+                'empty field "type" attribute',
+                5,
+                '<?xml version="1.0"?>\n<mavlink>\n  <messages>\n'
+                '    <message id="1" name="M">\n'
+                '      <field type="" name="a"/>\n'
+                '    </message>\n  </messages>\n</mavlink>\n',
+            ),
+            (
+                'empty enum "name" attribute',
+                4,
+                '<?xml version="1.0"?>\n<mavlink>\n  <enums>\n'
+                '    <enum name="">\n'
+                '      <entry value="0" name="E0"/>\n'
+                '    </enum>\n  </enums>\n</mavlink>\n',
+            ),
+            (
+                'empty enum entry "name" attribute',
+                5,
+                '<?xml version="1.0"?>\n<mavlink>\n  <enums>\n'
+                '    <enum name="E">\n'
+                '      <entry value="0" name=""/>\n'
+                '    </enum>\n  </enums>\n</mavlink>\n',
+            ),
+            (
+                'empty enum param "index" attribute',
+                6,
+                '<?xml version="1.0"?>\n<mavlink>\n  <enums>\n'
+                '    <enum name="MAV_CMD">\n'
+                '      <entry value="1" name="MAV_CMD_A">\n'
+                '        <param index="">desc</param>\n'
+                '      </entry>\n    </enum>\n  </enums>\n</mavlink>\n',
+            ),
+        ]
+        for expected_msg, expected_line, xml_text in cases:
+            with self.subTest(expected=expected_msg):
+                with tempfile.TemporaryDirectory() as directory:
+                    path = self.write_xml(directory, xml_text)
+                    with self.assertRaises(MAVParseError) as ctx:
+                        MAVXML(path, PROTOCOL_2_0)
+                    self.assertIn(f"{expected_msg} at {path}:{expected_line}", str(ctx.exception))
+
+    def test_empty_deprecated_and_superseded_attrs_allowed(self):
+        """deprecated and superseded allow empty replaced_by (used in common.xml) and since"""
+        xml_text = (
+            '<?xml version="1.0"?>\n'
+            '<mavlink>\n'
+            '  <enums>\n'
+            '    <enum name="E">\n'
+            '      <deprecated since="2021-06" replaced_by=""/>\n'
+            '      <entry value="0" name="E_OLD">\n'
+            '        <superseded since="" replaced_by=""/>\n'
+            '      </entry>\n'
+            '    </enum>\n'
+            '  </enums>\n'
+            '  <messages>\n'
+            '    <message id="1" name="M">\n'
+            '      <deprecated since="2019-04" replaced_by=""/>\n'
+            '      <description>d</description>\n'
+            '      <field type="uint8_t" name="a"/>\n'
+            '    </message>\n'
+            '  </messages>\n'
+            '</mavlink>\n'
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = self.write_xml(directory, xml_text)
+            xml = MAVXML(path, PROTOCOL_2_0)
+        self.assertEqual(xml.enum[0].deprecated.replaced_by, "")
+        self.assertEqual(xml.enum[0].entry[0].superseded.since, "")
+        self.assertEqual(xml.enum[0].entry[0].superseded.replaced_by, "")
+        self.assertEqual(xml.message[0].deprecated.replaced_by, "")
+
+
 if __name__ == '__main__':
     unittest.main()

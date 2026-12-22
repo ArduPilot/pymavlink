@@ -263,10 +263,13 @@ class MAVXML(object):
 
         in_element_list = []
 
-        def check_attrs(attrs, check, where):
+        def check_attrs(attrs, check, where, non_empty=False):
             for c in check:
                 if c not in attrs:
                     raise MAVParseError('expected missing %s "%s" attribute at %s:%u' % (
+                        where, c, filename, p.CurrentLineNumber))
+                if non_empty and not attrs[c].strip():
+                    raise MAVParseError('empty %s "%s" attribute at %s:%u' % (
                         where, c, filename, p.CurrentLineNumber))
 
         def bool_attr(attrs, name):
@@ -286,7 +289,7 @@ class MAVXML(object):
             in_element = '.'.join(in_element_list)
             #print in_element
             if in_element == "mavlink.messages.message":
-                check_attrs(attrs, ['name', 'id'], 'message')
+                check_attrs(attrs, ['name', 'id'], 'message', non_empty=True)
                 self.message.append(MAVType(attrs['name'], attrs['id'], p.CurrentLineNumber))
             elif in_element == "mavlink.messages.message.wip":
                 self.message[-1].wip = True
@@ -299,7 +302,7 @@ class MAVXML(object):
                 check_attrs(attrs, ['since', 'replaced_by'], 'superseded')
                 self.message[-1].superseded = MAVSuperseded(attrs['since'], attrs['replaced_by'])
             elif in_element == "mavlink.messages.message.field":
-                check_attrs(attrs, ['name', 'type'], 'field')
+                check_attrs(attrs, ['name', 'type'], 'field', non_empty=True)
                 print_format = attrs.get('print_format', None)
                 enum = attrs.get('enum', '')
                 display = attrs.get('display', '')
@@ -313,7 +316,7 @@ class MAVXML(object):
                 if self.message[-1].extensions_start is None or self.allow_extensions:
                     self.message[-1].fields.append(new_field)
             elif in_element == "mavlink.enums.enum":
-                check_attrs(attrs, ['name'], 'enum')
+                check_attrs(attrs, ['name'], 'enum', non_empty=True)
                 bitmask = 'bitmask' in attrs and attrs['bitmask'] == 'true'
                 self.enum.append(MAVEnum(attrs['name'], p.CurrentLineNumber, bitmask=bitmask))
             elif in_element == "mavlink.enums.enum.wip":
@@ -325,7 +328,7 @@ class MAVXML(object):
                 check_attrs(attrs, ['since', 'replaced_by'], 'superseded')
                 self.enum[-1].superseded = MAVSuperseded(attrs['since'], attrs['replaced_by'])
             elif in_element == "mavlink.enums.enum.entry":
-                check_attrs(attrs, ['name'], 'enum entry')
+                check_attrs(attrs, ['name'], 'enum entry', non_empty=True)
                 # determine value and if it was automatically assigned (for possible merging later)
                 if 'value' in attrs:
                     value = eval(attrs['value'])
@@ -359,7 +362,7 @@ class MAVXML(object):
             elif in_element == "mavlink.enums.enum.entry.wip":
                 self.enum[-1].entry[-1].wip = True
             elif in_element == "mavlink.enums.enum.entry.param":
-                check_attrs(attrs, ['index'], 'enum param')
+                check_attrs(attrs, ['index'], 'enum param', non_empty=True)
                 self.enum[-1].entry[-1].param.append(
                                                 MAVEnumParam(attrs['index'], 
                                                         label=attrs.get('label', ''), units=attrs.get('units', ''), 
