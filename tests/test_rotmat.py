@@ -10,7 +10,7 @@ import unittest
 import random
 import numpy as np
 
-from pymavlink.rotmat import Vector3, Matrix3, Plane, Line
+from pymavlink.rotmat import Vector3, Matrix3, Plane, Line, rotations
 
 class VectorTest(unittest.TestCase):
 
@@ -215,6 +215,14 @@ class MatrixTest(unittest.TestCase):
         y = -0.3321327777966474 * 1 - 0.8562894214664188 * 2 - 0.3955455025629652 * 3
         z = -0.9323238012155122 * 1 + 0.3616245700820924 * 2 + 0.0 * 3
         assert v.close(Vector3(x, y, z), tol=1e-12)
+
+    def test_rotate_by_id_out_of_range(self):
+        v = Vector3(1, 2, 3)
+        assert v.rotate_by_id(-1) is None
+        assert v.rotate_by_inverse_id(-1) is None
+        assert v.rotate_by_id(len(rotations)) is None
+        assert v.rotate_by_inverse_id(len(rotations)) is None
+        assert v.rotate_by_id(0) == v
 
     def test_two_vectors(self):
         '''test the from_two_vectors() method'''
