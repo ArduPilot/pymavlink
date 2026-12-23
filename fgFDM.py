@@ -50,8 +50,8 @@ class fgFDM(object):
             ('knots',   'mps')     : 0.514444444,
             ('knots',   'fps')     : 0.514444444/0.3048,
             ('fpss',    'mpss')    : 0.3048,
-            ('seconds', 'minutes') : 60,
-            ('seconds', 'hours')   : 3600,
+            ('seconds', 'minutes') : 1.0/60,
+            ('seconds', 'hours')   : 1.0/3600,
             }
 
         # build a mapping between variable name and index in the values array
