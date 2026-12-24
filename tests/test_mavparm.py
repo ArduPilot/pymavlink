@@ -54,6 +54,8 @@ class MAVParmDictTest(unittest.TestCase):
             f.write("GOOD_PARAM 1.5\n")
             f.write("BAD_PARAM notanumber\n")
             f.write("BAD_HEX 0xZZ\n")
+            f.write("TOO_BIG 1e39\n")
+            f.write("NOT_FINITE inf\n")
             f.write("LATER_PARAM 2.5\n")
             f.write("NEG_HEX -0x10\n")
             f.write("format_version 3\n")
@@ -69,6 +71,8 @@ class MAVParmDictTest(unittest.TestCase):
         assert parms['NEG_HEX'] == -16
         assert 'BAD_PARAM' not in parms
         assert 'BAD_HEX' not in parms
+        assert 'TOO_BIG' not in parms
+        assert 'NOT_FINITE' not in parms
         assert 'format_version' not in parms
 
     def test_showdiff(self):
