@@ -103,7 +103,7 @@ def process(filename):
 
         if output and m.get_type() != 'BAD_DATA':
             timestamp = getattr(m, '_timestamp', None)
-            if not isbin:
+            if not (isbin or islog):
                 output.write(struct.pack('>Q', int(timestamp*1.0e6)))
             output.write(m.get_msgbuf())
 
