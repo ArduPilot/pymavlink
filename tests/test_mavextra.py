@@ -47,6 +47,14 @@ def test_distance_home_df_uses_gps_and_origin():
         "distance_home_df(GPS, ORGN)", positions) == pytest.approx(ground_distance)
 
 
+def test_distance_home_df_before_origin_is_known():
+    # before the first ORGN message the expression is skipped, not an error
+    gps = SimpleNamespace(Lat=0.0, Lng=0.001, Alt=600.0)
+
+    assert mavexpression.evaluate_expression(
+        "distance_home_df(GPS, ORGN) > 1", {"GPS": gps}) is None
+
+
 def test_dcm_update_integrates_gyro(monkeypatch):
     monkeypatch.setattr(mavextra, "dcm_state", None)
     att = SimpleNamespace(Roll=0.0, Pitch=0.0, Yaw=90.0)
