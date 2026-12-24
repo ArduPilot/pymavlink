@@ -22,6 +22,20 @@ except ImportError:
 # a MISSION_ITEM_INT x or y of INT32_MAX means "not set"
 INT32_MAX = 2**31 - 1
 
+# common.xml says a MISSION_ITEM_INT carries DO_SET_ACTUATOR's actuator 5/6
+# in x/y scaled by 1e7.  Not in older definitions, so given by number
+MAV_CMD_DO_SET_ACTUATOR = 187
+
+# commands whose x/y ArduPilot stores as a location
+# (AP_Mission::stored_in_location) although the MAVLink XML does not mark
+# them hasLocation.  Given by number: dialects such as minimal don't define
+# them, and mavwp must still import there
+LOCATION_COMMANDS_WITHOUT_HASLOCATION = (
+    30,   # MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT
+    92,   # MAV_CMD_NAV_GUIDED_ENABLE
+    191,  # MAV_CMD_DO_GO_AROUND
+)
+
 
 class MAVWPError(Exception):
     '''MAVLink WP error class'''
@@ -529,9 +543,14 @@ class MAVWPLoader(MissionItemProtocol):
                 x = float('nan')
             if y == INT32_MAX:
                 y = float('nan')
-            # only a position is scaled: latitude/longitude by 1e7, local
-            # x/y in metres by 1e4.  Other commands carry plain values
-            if self.is_location_command(w.command):
+            # a position is scaled: latitude/longitude by 1e7, local x/y
+            # in metres by 1e4.  So are DO_SET_ACTUATOR's actuator 5/6, by
+            # 1e7 in any frame.  Other commands carry plain values
+            if w.command == MAV_CMD_DO_SET_ACTUATOR:
+                x /= 1.0e7
+                y /= 1.0e7
+            elif (self.is_location_command(w.command) or
+                    w.command in LOCATION_COMMANDS_WITHOUT_HASLOCATION):
                 frame = mavutil.mavlink.enums['MAV_FRAME'].get(w.frame)
                 name = frame.name if frame is not None else ''
                 if name.startswith('MAV_FRAME_GLOBAL'):
