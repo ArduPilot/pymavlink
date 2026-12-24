@@ -488,12 +488,12 @@ def pitch_sim(SIMSTATE, GPS_RAW):
         return -0
     return degrees(-asin(xacc/zacc))
 
-ORGN = None
+_ekf_origin = None
 
 def get_origin():
-  global ORGN
-  if ORGN is not None:
-      return ORGN
+  global _ekf_origin
+  if _ekf_origin is not None:
+      return _ekf_origin
   from . import mavutil
   self = mavutil.mavfile_global
   ret = self.messages.get('ORGN', None)
@@ -501,7 +501,7 @@ def get_origin():
       ret = self.messages.get('GPS', None)
       if ret.Status < 3:
           return None
-  ORGN = ret
+  _ekf_origin = ret
   return ret
 
 # graph distance_two(GPS,XKF1[0])
