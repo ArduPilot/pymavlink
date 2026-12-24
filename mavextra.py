@@ -667,11 +667,17 @@ def airspeed_tas(VFR_HUD,GLOBAL_POSITION_INT):
     '''airspeed as true airspeed from VFR_HUD and GLOBAL_POSITION_INT'''
     return eas2tas(GLOBAL_POSITION_INT.alt*0.001) * VFR_HUD.airspeed
 
-def airspeed_ratio(VFR_HUD):
+def airspeed_ratio(VFR_HUD, ratio=None):
     '''recompute airspeed with a different ARSPD_RATIO'''
     from . import mavutil
     mav = mavutil.mavfile_global
-    airspeed_pressure = (VFR_HUD.airspeed**2) / ratio
+    if ratio is None:
+        ratio = 1.9936 # APM default
+    if 'ARSPD_RATIO' in mav.params:
+        used_ratio = mav.params['ARSPD_RATIO']
+    else:
+        used_ratio = ratio
+    airspeed_pressure = (VFR_HUD.airspeed**2) / used_ratio
     airspeed = sqrt(airspeed_pressure * ratio)
     return airspeed
 

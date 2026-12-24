@@ -49,3 +49,15 @@ def test_distance_two_in_flight_log_expression():
 def test_distance_two_invalid_positions(capsys):
     assert mavextra.distance_two(SimpleNamespace(), SimpleNamespace(), False) is None
     assert capsys.readouterr().out
+
+
+def test_airspeed_ratio_rescales_to_new_ratio(monkeypatch):
+    from pymavlink import mavutil
+    monkeypatch.setattr(mavutil, "mavfile_global",
+                        SimpleNamespace(params={"ARSPD_RATIO": 2.0}))
+    vfr_hud = SimpleNamespace(airspeed=20.0)
+
+    assert mavextra.airspeed_ratio(vfr_hud, ratio=2.0) == pytest.approx(20.0)
+    assert mavextra.airspeed_ratio(vfr_hud, ratio=8.0) == pytest.approx(40.0)
+    assert mavexpression.evaluate_expression(
+        "airspeed_ratio(VFR_HUD, 8.0)", {"VFR_HUD": vfr_hud}) == pytest.approx(40.0)
