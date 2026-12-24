@@ -11,15 +11,15 @@ from pymavlink import CSVReader
 
 
 class CSVReaderTest(unittest.TestCase):
-    def make_reader(self, contents):
+    def make_reader(self, contents, **kwargs):
         fd, filename = tempfile.mkstemp(suffix=".csv")
+        self.addCleanup(os.unlink, filename)
         with os.fdopen(fd, "w") as f:
             f.write(contents)
         # CSV_SEPARATOR in the environment would override the
         # reader's separator and break these tests
         with mock.patch.dict(os.environ, {"CSV_SEPARATOR": ";"}):
-            reader = CSVReader.CSVReader(filename)
-        self.addCleanup(os.unlink, filename)
+            reader = CSVReader.CSVReader(filename, **kwargs)
         self.addCleanup(lambda: reader.f.close())
         return reader
 
@@ -70,6 +70,22 @@ class CSVReaderTest(unittest.TestCase):
         self.assertIsNotNone(msg)
         self.assertEqual(msg.Alt, 20.0)
         self.assertEqual(msg._timestamp, 2000)
+
+    def test_mistyped_timestamp_expression_raises(self):
+        reader = self.make_reader(
+            "TimeUS;Alt\n1000;10\n",
+            timestamp_expression="CSV.TimeUs*1e-6")
+        msg = reader.recv_msg()
+        # must not be swallowed by getattr(..., default) into a
+        # silent zero timestamp
+        with self.assertRaises(ValueError):
+            getattr(msg, "_timestamp", 0.0)
+
+    def test_timestamp_expression(self):
+        reader = self.make_reader(
+            "TimeUS;Alt\n1000;10\n",
+            timestamp_expression="CSV.TimeUS*1e-6")
+        self.assertEqual(reader.recv_msg()._timestamp, 0.001)
 
     def test_blank_lines_are_not_counted(self):
         reader = self.make_reader("TimeUS;Alt\n1000;10\n\n2000;20\n\n")

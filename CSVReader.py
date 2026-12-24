@@ -76,7 +76,15 @@ class CSVMessage(object):
             raise AttributeError(field)
         if field == '_timestamp':
             if fmt.timestamp_expression is not None:
-                return mavexpression.evaluate_expression(fmt.timestamp_expression, fmt.messages)
+                try:
+                    return mavexpression.evaluate_expression(fmt.timestamp_expression, fmt.messages)
+                except AttributeError as e:
+                    # e.g. a mistyped field name in the expression.
+                    # Raising AttributeError here would be swallowed
+                    # by getattr(m, '_timestamp', 0.0) in generic log
+                    # code, silently timestamping every row at zero.
+                    raise ValueError(
+                        'bad timestamp_expression %r: %s' % (fmt.timestamp_expression, e)) from e
             if not self.line:
                 raise AttributeError(field)
             return int(self.line[0])
