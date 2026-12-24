@@ -1,5 +1,7 @@
 '''
 module for loading/saving sets of mavlink parameters
+
+Released under GNU GPL version 3 or later
 '''
 import fnmatch, math, time, struct
 from pymavlink import mavutil

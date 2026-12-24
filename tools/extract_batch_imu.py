@@ -2,6 +2,8 @@
 
 '''
 extract ISBH and ISBD messages from AP_Logging files into a bin GYR and ACC log
+
+Released under GNU GPL version 3 or later
 '''
 from pymavlink import DFReader
 from argparse import ArgumentParser
