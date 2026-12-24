@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 import os
 import math
+import subprocess
 import tempfile
 import json
 from importlib.resources import files as importlib_files
@@ -360,6 +361,14 @@ class MAVWPTest(unittest.TestCase):
         self.assertEqual([item["params"][4:6] for item in items],
                          [[1, 0], [1.2345, -2.0], [None, None], [7, 8],
                           [0.5, -0.25], [39.0, 104.0]])
+
+    def test_import_with_minimal_dialect(self):
+        '''mavwp imports when the active dialect doesn't define the
+        commands it scales'''
+        env = dict(os.environ, MAVLINK_DIALECT="minimal")
+        result = subprocess.run([sys.executable, "-c", "from pymavlink import mavwp"],
+                                env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_load_plan_wrong_section_type(self):
         '''a plan whose mission, geoFence or rallyPoints is not an object
