@@ -287,6 +287,25 @@ class QuaternionTest(QuaternionBaseTest):
         assert(np.allclose(q_test.euler, euler) or
                np.allclose(q_test.q, q_euler.q))
 
+        # construct q from dcm (3x3 list and ndarray)
+        dcm_list = [
+            [dcm.a.x, dcm.a.y, dcm.a.z],
+            [dcm.b.x, dcm.b.y, dcm.b.z],
+            [dcm.c.x, dcm.c.y, dcm.c.z],
+        ]
+        for dcm_in in (dcm_list, np.array(dcm_list)):
+            q_test = Quaternion(dcm_in)
+            np.testing.assert_almost_equal(q_test.q, q)
+            assert q_test.dcm.close(dcm)
+            q_euler = Quaternion(q_test.euler)
+            assert(np.allclose(q_test.euler, euler) or
+                   np.allclose(q_test.q, q_euler.q))
+
+        # construct q from euler angles as Vector3
+        q_test = Quaternion(Vector3(*euler))
+        np.testing.assert_almost_equal(q_test.q, q)
+        assert q_test.dcm.close(dcm)
+
         # # construct q from dcm (Matrix3 instance)
         q_test = Quaternion(dcm)
         np.testing.assert_almost_equal(q_test.q, q)
