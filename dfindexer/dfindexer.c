@@ -100,6 +100,9 @@ OffsetArray* scan_offsets(const uint8_t *data, size_t len,
 
         // If this is an FMT message, populate the lengths array
         if (mtype == fmt_type) {
+            if (type_offset >= len - i || length_offset >= len - i || fmt_length > len - i) {
+                break;
+            }
             uint8_t type_in_fmt = data[i + type_offset];
             uint8_t len_in_fmt = data[i + length_offset];
             if (len_in_fmt < 3) {
