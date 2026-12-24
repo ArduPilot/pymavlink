@@ -124,7 +124,12 @@ class MAVParmDict(dict):
             value = a[1].strip()
             try:
                 numeric_value = parse_param_value(value)
-            except ValueError:
+                if not math.isfinite(numeric_value):
+                    raise ValueError("non-finite parameter value")
+                # parameters are sent as float32; reject values that
+                # would overflow that encoding partway through an upload
+                struct.pack('>f', numeric_value)
+            except (ValueError, OverflowError):
                 print("Invalid line: %s" % line)
                 continue
 
