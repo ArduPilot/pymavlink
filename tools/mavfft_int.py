@@ -50,7 +50,7 @@ def check_drops(data, msg, start, end):
     dmax = numpy.max(deltas)
     print('sample count delta min: {0}, max: {1}'.format(dmin, dmax))
     if (dmin != dmax):
-        print('sample count delta mean: ', '{0:.2f}, std: {0:.2f}'.format(ts_mean, numpy.std(deltas)))
+        print('sample count delta mean: ', '{0:.2f}, std: {1:.2f}'.format(ts_mean, numpy.std(deltas)))
     print('sensor sample rate: {0:.0f} Hz'.format(ts_mean * avg_rate))
 
     drop_lens = []
