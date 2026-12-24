@@ -1702,10 +1702,20 @@ class DFReader_text(DFReader):
         ofs = self.offset
         pct = 0
 
-        while ofs+16 < self.data_len:
+        # hide an unterminated last line until everything before it is indexed
+        data_len = self.data_len
+        last_line = max(ofs, self.data_map.rfind(b"\n") + 1)
+        self.data_len = last_line
+
+        while ofs+16 < data_len or (last_line < data_len and ofs < data_len):
+            if ofs >= last_line:
+                if not self._last_line_ok(ofs):
+                    # the log was cut off part way through this line, ignore it
+                    break
+                self.data_len = data_len
             mtype = self.data_map[ofs:ofs+4]
-            # convert to string and cut if there is a ','
-            mtype = mtype.decode().split(',')[0]
+            # cut if there is a ',' and convert to string
+            mtype = mtype.split(b',')[0].decode()
             if not mtype in self.offsets:
                 self.counts[mtype] = 0
                 self.offsets[mtype] = []
@@ -1727,7 +1737,7 @@ class DFReader_text(DFReader):
             if ofs == -1:
                 break
             ofs += 1
-            new_pct = (100 * ofs) // self.data_len
+            new_pct = (100 * ofs) // data_len
             if progress_callback is not None and new_pct != pct:
                 progress_callback(new_pct)
                 pct = new_pct
@@ -1735,6 +1745,30 @@ class DFReader_text(DFReader):
         for mtype in self.counts.keys():
             self._count += self.counts[mtype]
         self.offset = 0
+
+    def _last_line_ok(self, ofs):
+        '''return True if the unterminated line at ofs is a complete message.
+        This must not change any state'''
+        try:
+            elements = self.data_map[ofs:].rstrip().decode('utf-8').split(self.delimiter)
+            fmt = self.formats[elements.pop(0)]
+            if len(elements) < len(fmt.format):
+                return False
+            # fields are converted when read, so read them all
+            m = DFMessage(fmt, elements, False, self).to_dict()
+            if fmt.name == 'FMT':
+                columns = ",".join(elements[4:]).split(",")
+                old = self.formats.get(m['Name'])
+                if old is not None and columns != old.columns:
+                    # would change how earlier messages are read
+                    return False
+                return len(columns) == len(m['Format'])
+            if fmt.name == 'FMTU':
+                return len(m['UnitIds']) == len(m['MultIds'])
+        except (LookupError, ValueError):
+            # unknown type, or a field cut part way through
+            return False
+        return True
 
     def skip_to_type(self, type, strict=False):
         '''skip fwd to next msg matching given type set'''
@@ -1773,7 +1807,8 @@ class DFReader_text(DFReader):
             if endline == -1:
                 endline = self.data_len
                 if endline < self.offset:
-                    break
+                    # end of log
+                    return None
             s = self.data_map[self.offset:endline].rstrip()
             s = s.decode('utf-8')
             elements = s.split(self.delimiter)
@@ -1782,15 +1817,12 @@ class DFReader_text(DFReader):
                 # this_line is good
                 break
 
-        if self.offset > self.data_len:
-            return None
-
         # cope with empty structures
         if len(elements) == 5 and elements[-1] == ',':
             elements[-1] = ''
             elements.append('')
 
-        self.percent = 100.0 * (self.offset / float(self.data_len))
+        self.percent = min(100.0, 100.0 * (self.offset / float(self.data_len)))
 
         msg_type = elements[0]
 
@@ -1863,7 +1895,8 @@ class DFReader_text(DFReader):
         '''get the last timestamp in the log'''
         highest_offset = 0
         for mtype in self.counts.keys():
-            if len(self.offsets[mtype]) == 0:
+            if len(self.offsets[mtype]) == 0 or mtype[:1].isspace():
+                # no messages, or a blank line
                 continue
             ofs = self.offsets[mtype][-1]
             if ofs > highest_offset:
