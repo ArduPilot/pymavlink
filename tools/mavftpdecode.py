@@ -2,6 +2,8 @@
 
 '''
 decode FTP file transfers from tlog
+
+Released under GNU GPL version 3 or later
 '''
 
 
