@@ -613,6 +613,19 @@ class RallyTest(unittest.TestCase):
         self.assertEqual(loader.count(), 1)
         self.assertEqual(loader.wp(0).command, mavutil.mavlink.MAV_CMD_NAV_RALLY_POINT)
 
+    def test_rally_load_wpl_leading_blank_line(self):
+        '''a blank line before the QGC WPL header is skipped too'''
+        loader = mavwp.MissionItemProtocol_Rally()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rally_filepath = os.path.join(tmpdir, "rally.txt")
+            with open(rally_filepath, "w") as f:
+                f.write("\nQGC WPL 110\n"
+                        "0\t0\t0\t5100\t8.000000\t0.000000\t0.000000\t"
+                        "0.000000\t40.071766\t-105.230202\t0.000000\t0\n")
+            loader.load(rally_filepath)
+        self.assertEqual(loader.count(), 1)
+        self.assertEqual(loader.wp(0).command, mavutil.mavlink.MAV_CMD_NAV_RALLY_POINT)
+
     def test_rally_load_plan(self):
         '''test loading rally points from a QGroundControl .plan file'''
         loader = mavwp.MissionItemProtocol_Rally()
@@ -714,12 +727,12 @@ class FenceTest(unittest.TestCase):
                   "-35.358795\t149.164734\n"
                   "-35.359211\t149.160767\n"
                   "-35.368622\t149.162750\n"
-                  "-35.368279\t149.166870\n")
+                  "-35.358795\t149.164734\n")
         loader = mavwp.MissionItemProtocol_Fence()
         with tempfile.TemporaryDirectory() as tmpdir:
             filename = os.path.join(tmpdir, "fence.txt")
             with open(filename, "w") as f:
-                f.write("\n# a comment\n\n" + points)
+                f.write("\n  # an indented comment\n\n" + points)
             loader.load(filename)
         self.assertEqual(loader.count(), 4)
         self.assertEqual(loader.wp(0).command,
