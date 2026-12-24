@@ -5,26 +5,33 @@
 import os
 import tempfile
 import unittest
+from unittest import mock
 
 from pymavlink import CSVReader
 
 
 class CSVReaderTest(unittest.TestCase):
-    def read_all(self, contents):
+    def make_reader(self, contents):
         fd, filename = tempfile.mkstemp(suffix=".csv")
-        try:
-            with os.fdopen(fd, "w") as f:
-                f.write(contents)
+        with os.fdopen(fd, "w") as f:
+            f.write(contents)
+        # CSV_SEPARATOR in the environment would override the
+        # reader's separator and break these tests
+        with mock.patch.dict(os.environ, {"CSV_SEPARATOR": ";"}):
             reader = CSVReader.CSVReader(filename)
-            messages = []
-            while True:
-                msg = reader.recv_msg()
-                if msg is None:
-                    break
-                messages.append(msg)
-            return messages
-        finally:
-            os.unlink(filename)
+        self.addCleanup(os.unlink, filename)
+        self.addCleanup(lambda: reader.f.close())
+        return reader
+
+    def read_all(self, contents):
+        reader = self.make_reader(contents)
+        messages = []
+        while True:
+            msg = reader.recv_msg()
+            if msg is None:
+                break
+            messages.append(msg)
+        return messages
 
     def test_fields_and_timestamp(self):
         messages = self.read_all("TimeUS;Alt\n1000;10\n2000;20\n")
@@ -53,6 +60,20 @@ class CSVReaderTest(unittest.TestCase):
         self.assertEqual(messages[1]._timestamp, 2000)
         self.assertFalse(hasattr(messages[1], "Alt"))
         self.assertIsNone(getattr(messages[1], "Alt", None))
+        # also an IndexError, so condition evaluation skips the row
+        with self.assertRaises(IndexError):
+            messages[1].Alt
+
+    def test_recv_match_skips_short_row(self):
+        reader = self.make_reader("TimeUS;Alt\n1000\n2000;20\n")
+        msg = reader.recv_match(condition="CSV.Alt>5")
+        self.assertIsNotNone(msg)
+        self.assertEqual(msg.Alt, 20.0)
+        self.assertEqual(msg._timestamp, 2000)
+
+    def test_blank_lines_are_not_counted(self):
+        reader = self.make_reader("TimeUS;Alt\n1000;10\n\n2000;20\n\n")
+        self.assertEqual(reader._count, 2)
 
 
 if __name__ == "__main__":
