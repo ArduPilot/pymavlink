@@ -480,12 +480,12 @@ def pitch_sim(SIMSTATE, GPS_RAW):
         return -0
     return degrees(-asin(xacc/zacc))
 
-ORGN = None
+_ekf_origin = None
 
 def get_origin():
-  global ORGN
-  if ORGN is not None:
-      return ORGN
+  global _ekf_origin
+  if _ekf_origin is not None:
+      return _ekf_origin
   from . import mavutil
   self = mavutil.mavfile_global
   ret = self.messages.get('ORGN', None)
@@ -493,7 +493,7 @@ def get_origin():
       ret = self.messages.get('GPS', None)
       if ret.Status < 3:
           return None
-  ORGN = ret
+  _ekf_origin = ret
   return ret
 
 # graph distance_two(GPS,XKF1[0])
@@ -903,7 +903,7 @@ class DCM_State(object):
 
     def update(self, gyro, accel, mag, GPS):
         if self.gyro != gyro or self.accel != accel:
-            delta_angle = old_div((gyro+self.omega_I), self.rate)
+            delta_angle = (gyro+self.omega_I) / self.rate
             self.dcm.rotate(delta_angle)
             correction = self.last_delta_angle % delta_angle
             #print (delta_angle - self.last_delta_angle) * 58.0
@@ -1470,7 +1470,7 @@ def earth_field_error(GPS,NKF2):
 
 def distance_home_df(GPS,ORGN):
     '''distance from home origin'''
-    return distance_two(GPS_RAW, first_fix)
+    return distance_two(GPS, ORGN)
 
 def airspeed_estimate(GLOBAL_POSITION_INT,WIND):
     '''estimate airspeed'''
