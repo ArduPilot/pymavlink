@@ -1586,7 +1586,8 @@ def terrain_margin_lat_lon(lat1,lon1,alt1,lat2,lon2,alt2):
     return minimum height above terrain on path between two positions (AMSL)
     '''
     distance = distance_lat_lon(lat1, lon1, lat2, lon2)
-    steps = distance / 20
+    # at least one step, so that two equal positions do not divide by zero
+    steps = max(1.0, distance / 20)
     dlat = (lat2-lat1) / steps
     dlon = (lon2-lon1) / steps
     dalt = (alt2-alt1) / steps
