@@ -9,6 +9,7 @@ import unittest
 from unittest import mock
 import os
 import math
+import subprocess
 import tempfile
 import json
 from importlib.resources import files as importlib_files
@@ -332,8 +333,10 @@ class MAVWPTest(unittest.TestCase):
 
     def test_save_plan_mission_item_int_scaling(self):
         '''only MISSION_ITEM_INT positions are scaled when saved as a plan:
-        lat/lon by 1e-7, local x/y by 1e-4; other commands keep their
-        values, and INT32_MAX ("not set") becomes null'''
+        lat/lon by 1e-7, local x/y by 1e-4; DO_SET_ACTUATOR's actuator 5/6
+        are scaled by 1e-7, as are the positions ArduPilot stores for
+        commands the XML does not mark hasLocation; other commands keep
+        their values, and INT32_MAX ("not set") becomes null'''
         WP = mavutil.mavlink.MAV_CMD_NAV_WAYPOINT
         loader = self.make_mission([(WP, -35.0, 149.0)])
         def add(frame, command, x, y):
@@ -346,13 +349,26 @@ class MAVWPTest(unittest.TestCase):
         add(mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, WP,
             mavwp.INT32_MAX, mavwp.INT32_MAX)
         add(mavutil.mavlink.MAV_FRAME_MISSION, WP, 7, 8)
+        # MAV_CMD_DO_SET_ACTUATOR, not in older definitions
+        add(mavutil.mavlink.MAV_FRAME_MISSION, 187, 5000000, -2500000)
+        add(mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,
+            mavutil.mavlink.MAV_CMD_NAV_GUIDED_ENABLE, 390000000, 1040000000)
         with tempfile.TemporaryDirectory() as directory:
             filename = os.path.join(directory, "saved.plan")
             loader.save_as_plan(filename)
             with open(filename) as f:
                 items = json.load(f)["mission"]["items"]
         self.assertEqual([item["params"][4:6] for item in items],
-                         [[1, 0], [1.2345, -2.0], [None, None], [7, 8]])
+                         [[1, 0], [1.2345, -2.0], [None, None], [7, 8],
+                          [0.5, -0.25], [39.0, 104.0]])
+
+    def test_import_with_minimal_dialect(self):
+        '''mavwp imports when the active dialect doesn't define the
+        commands it scales'''
+        env = dict(os.environ, MAVLINK_DIALECT="minimal")
+        result = subprocess.run([sys.executable, "-c", "from pymavlink import mavwp"],
+                                env=env, capture_output=True, text=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_load_plan_wrong_section_type(self):
         '''a plan whose mission, geoFence or rallyPoints is not an object
