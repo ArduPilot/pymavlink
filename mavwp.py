@@ -261,27 +261,30 @@ class MissionItemProtocol(object):
     def load(self, filename):
         '''load waypoints from a file.
         returns number of waypoints loaded'''
-        f = open(filename, mode='r')
-        version_line = f.readline().strip()
-        if version_line.startswith("{"):
-            # QGroundControl .plan file (JSON)
-            f.seek(0)
-            readfn = self._read_plan
-        elif version_line == "QGC WPL 100":
-            readfn = self._read_waypoints_v100
-        elif version_line == "QGC WPL 110":
-            readfn = self._read_waypoints_v110
-        elif version_line == "QGC WPL PB 110":
-            readfn = self._read_waypoints_pb_110
-        else:
-            f.close()
-            raise MAVWPError("Unsupported waypoint format '%s'" % version_line)
+        with open(filename, mode='r') as f:
+            # skip leading blank lines, as the legacy loaders do
+            version_line = ""
+            for line in f:
+                version_line = line.strip()
+                if version_line:
+                    break
+            if version_line.startswith("{"):
+                # QGroundControl .plan file (JSON)
+                f.seek(0)
+                readfn = self._read_plan
+            elif version_line == "QGC WPL 100":
+                readfn = self._read_waypoints_v100
+            elif version_line == "QGC WPL 110":
+                readfn = self._read_waypoints_v110
+            elif version_line == "QGC WPL PB 110":
+                readfn = self._read_waypoints_pb_110
+            else:
+                raise MAVWPError("Unsupported waypoint format '%s'" % version_line)
 
-        self.clear()
-        readfn(f)
-        f.close()
+            self.clear()
+            readfn(f)
 
-        return len(self.wpoints)
+            return len(self.wpoints)
 
     def save_as_pb(self, filename):
         mission = mission_pb2.Mission()
@@ -625,17 +628,13 @@ class MAVWPLoader(MissionItemProtocol):
 
 
 def get_first_line_from_file(filename):
-    '''return line from filename that doesn't start with a #'''
-    f = open(filename, mode='r')
-    while True:
-        line = f.readline().strip()
-        if len(line) == 0:
-            return None
-        if not line.startswith("#"):
-            break
-
-    f.close()
-    return line
+    '''return first line from filename that isn't blank or a # comment'''
+    with open(filename, mode='r') as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith("#"):
+                return line
+    return None
 
 class MissionItemProtocol_Fence(MissionItemProtocol):
     '''New mission-item-protocol-based class for sending fence points to
@@ -698,26 +697,24 @@ class MissionItemProtocol_Fence(MissionItemProtocol):
             return super(MissionItemProtocol_Fence, self).load(filename)
 
         # shamelessly copy-and-pasted from traditional loader, below
-        f = open(filename, mode='r')
         points = []
-        for line in f:
-            if line.startswith('#'):
-                continue
-            line = line.strip()
-            if not line:
-                continue
-            a = line.split()
-            if len(a) != 2:
-                raise MAVFenceError("invalid fence point line: %s" % line)
-            points.append((float(a[0]),float(a[1])))
-        f.close()
+        with open(filename, mode='r') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                a = line.split()
+                if len(a) != 2:
+                    raise MAVFenceError("invalid fence point line: %s" % line)
+                points.append((float(a[0]),float(a[1])))
 
         # 1 return point
         # at least 3 vertex points
         # 1 closing point
         if len(points) < 5:
-            print("Insufficient points in file")
-            return
+            raise MAVFenceError(
+                "Insufficient points in file: %u (need a return point, at "
+                "least 3 fence points and a closing point)" % len(points))
 
         items = []
         # return point:
@@ -806,43 +803,40 @@ class MissionItemProtocol_Rally(MissionItemProtocol):
         # this code shamelessly copy-and-pasted from the old
         # MAVWPLoader, below
         seq = 0
-        f = open(filename, mode='r')
-        for line in f:
-            if line.startswith('#'):
-                continue
-            line = line.strip()
-            if not line:
-                continue
-            a = line.split()
-            if len(a) != 7:
-                raise MAVRallyError("invalid rally file line: %s" % line)
+        with open(filename, mode='r') as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith('#'):
+                    continue
+                a = line.split()
+                if len(a) != 7:
+                    raise MAVRallyError("invalid rally file line: %s" % line)
 
-            if (a[0].lower() == "rally"):
-                lat_deg = float(a[1])
-                lng_deg = float(a[2])
-                alt = float(a[3])
+                if (a[0].lower() == "rally"):
+                    lat_deg = float(a[1])
+                    lng_deg = float(a[2])
+                    alt = float(a[3])
 #                break_alt = float(a[4])
 #                land_dir = float(a[5])
 #                flags = int(a[6])
-                w = mavutil.mavlink.MAVLink_mission_item_int_message(
-                    self.target_system, self.target_component,
-                    seq,    # seq
-                    mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,  # frame
-                    mavutil.mavlink.MAV_CMD_NAV_RALLY_POINT,        # command
-                    0,  # current
-                    0,  # autocontinue
-                    0,  # param1,
-                    0,  # param2,
-                    0,  # param3
-                    0,  # param4
-                    int(lat_deg * 1e7),  # x (latitude)
-                    int(lng_deg * 1e7),  # y (longitude)
-                    alt,            # z (altitude, metres)
-                    self.mav_mission_type()
-                )
-                points.append(w)
-                seq += 1
-        f.close()
+                    w = mavutil.mavlink.MAVLink_mission_item_int_message(
+                        self.target_system, self.target_component,
+                        seq,    # seq
+                        mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT,  # frame
+                        mavutil.mavlink.MAV_CMD_NAV_RALLY_POINT,        # command
+                        0,  # current
+                        0,  # autocontinue
+                        0,  # param1,
+                        0,  # param2,
+                        0,  # param3
+                        0,  # param4
+                        int(lat_deg * 1e7),  # x (latitude)
+                        int(lng_deg * 1e7),  # y (longitude)
+                        alt,            # z (altitude, metres)
+                        self.mav_mission_type()
+                    )
+                    points.append(w)
+                    seq += 1
 
         self.clear()
         for point in points:
