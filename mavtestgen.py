@@ -9,29 +9,25 @@ Released under GNU GPL version 3 or later
 import sys
 from argparse import ArgumentParser
 
-# mavparse is up a directory level
-from . import mavparse
+from pymavlink.generator import mavparse
+
 
 def gen_value(f, i, language):
     '''generate a test value for the ith field of a message'''
     type = f.type
 
-    # could be an array
-    if type.find("[") != -1:
-        aidx = type.find("[")
-        basetype = type[0:aidx]
-        if basetype == "array":
-            basetype = "int8_t"
-        if language == 'C':
-            return '(const %s *)"%s%u"' % (basetype, f.name, i)
-        return '"%s%u"' % (f.name, i)
-
-    if type == 'float':
-        return 17.0 + i*7
     if type == 'char':
-        return 'A' + i
-    if type == 'int8_t':
-        return 5 + i
+        if language == 'C':
+            return '"%s"' % f.test_value if f.array_length else repr(f.test_value)
+        return repr(f.test_value.encode('ascii'))
+
+    if f.array_length:
+        if language == 'C':
+            return '(const %s[]){%s}' % (type, ', '.join(map(str, f.test_value)))
+        return repr(f.test_value)
+
+    if type in ['float', 'double']:
+        return 17.0 + i*7
     if type in ['int8_t', 'uint8_t']:
         return 5 + i
     if type in ['uint8_t_mavlink_version']:
@@ -44,7 +40,7 @@ def gen_value(f, i, language):
             return "%sL" % v
         return v
     if type in ['int64_t', 'uint64_t']:
-        v = 9223372036854775807 + i*63
+        v = f.test_value
         if language == 'C':
             return "%sLL" % v
         return v
@@ -61,14 +57,12 @@ Generated from: %s
 Note: this file has been auto-generated. DO NOT EDIT
 '''
 
-import mavlink
-
 def generate_outputs(mav):
     '''generate all message types as outputs'''
 """)
     for m in msgs:
         if m.name == "HEARTBEAT": continue
-        outf.write("\tmav.%s_send(" % m.name.lower())
+        outf.write("    mav.%s_send(" % m.name.lower())
         for i in range(0, len(m.fields)):
             f = m.fields[i]
             outf.write("%s=%s" % (f.name, gen_value(f, i, 'py')))
@@ -103,36 +97,31 @@ static void mavtest_generate_outputs(mavlink_channel_t chan)
 
 
 
-######################################################################
-'''main program'''
+def main(argv=None):
+    parser = ArgumentParser(description="This tool generate MAVLink test suite")
+    parser.add_argument("-o", "--output", default="mavtest", help="output folder [default: %(default)s]")
+    parser.add_argument("definitions", metavar="XML", nargs="+", help="MAVLink definitions")
+    args = parser.parse_args(argv)
 
-parser = ArgumentParser(description="This tool generate MAVLink test suite")
-parser.add_argument("-o", "--output", default="mavtest", help="output folder [default: %(default)s]")
-parser.add_argument("definitions", metavar="XML", nargs="+", help="MAVLink definitions")
-args = parser.parse_args()
+    definitions = [mavparse.MAVXML(fname, mavparse.PROTOCOL_2_0) for fname in args.definitions]
+    if mavparse.check_duplicates(definitions):
+        sys.exit(1)
 
-msgs = []
-enums = []
+    msgs = [msg for definition in definitions for msg in definition.message]
+    print("Found %u MAVLink message types" % len(msgs))
 
-for fname in args.definitions:
-    (m, e) = mavparse.parse_mavlink_xml(fname)
-    msgs.extend(m)
-    enums.extend(e)
+    print("Generating python %s" % (args.output+'.py'))
+    outf = open(args.output + '.py', "w")
+    generate_methods_python(outf, msgs)
+    outf.close()
+
+    print("Generating C %s" % (args.output+'.h'))
+    outf = open(args.output + '.h', "w")
+    generate_methods_C(outf, msgs)
+    outf.close()
+
+    print("Generated %s OK" % args.output)
 
 
-if mavparse.check_duplicates(msgs):
-    sys.exit(1)
-
-print("Found %u MAVLink message types" % len(msgs))
-
-print("Generating python %s" % (args.output+'.py'))
-outf = open(args.output + '.py', "w")
-generate_methods_python(outf, msgs)
-outf.close()
-
-print("Generating C %s" % (args.output+'.h'))
-outf = open(args.output + '.h', "w")
-generate_methods_C(outf, msgs)
-outf.close()
-
-print("Generated %s OK" % args.output)
+if __name__ == "__main__":
+    main()
