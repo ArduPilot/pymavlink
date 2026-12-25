@@ -68,3 +68,9 @@ def test_mag_field_df_offsets_and_soft_iron():
         diagonals=(1.0, 1.0, 1.0),
         offdiagonals=(0.5, 0.0, 0.0),
     ) == pytest.approx(hypot(3.0 + 2.0, 1.5 + 4.0))
+
+
+def test_terrain_margin_lat_lon_same_position(monkeypatch):
+    monkeypatch.setattr(mavextra, "terrain_height", lambda lat, lon: 100.0)
+    # vehicle straight above the antenna: start and end positions are equal
+    assert mavextra.terrain_margin_lat_lon(-35.0, 149.0, 150.0, -35.0, 149.0, 120.0) == pytest.approx(50.0)
