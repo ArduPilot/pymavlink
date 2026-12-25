@@ -1587,7 +1587,7 @@ def terrain_margin_lat_lon(lat1,lon1,alt1,lat2,lon2,alt2):
     '''
     distance = distance_lat_lon(lat1, lon1, lat2, lon2)
     # at least one step, so that two equal positions do not divide by zero
-    steps = max(1.0, distance / 20)
+    steps = max(distance / 20, 1.0)
     dlat = (lat2-lat1) / steps
     dlon = (lon2-lon1) / steps
     dalt = (alt2-alt1) / steps
