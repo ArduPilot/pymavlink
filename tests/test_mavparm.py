@@ -5,6 +5,8 @@
 Unit tests for the mavparm library
 """
 
+import contextlib
+import io
 import unittest
 import os
 import tempfile
@@ -99,6 +101,22 @@ class MAVParmDictTest(unittest.TestCase):
             with self.assertRaises(UnicodeDecodeError):
                 newparms.load(filename)
             assert not newparms
+
+    def test_load_skipped_lines(self):
+        """Test that the warnings about lines that are not loaded can be printed"""
+        # with mav, a name that is not in the parameters is skipped
+        for line, mav in (('PARAM2 2 測定', None), ('PARAM2 2 測定', object()),
+                          ('PARAM2 測定', None), ('測定 2', object())):
+            with self.subTest(line=line, mav=mav), tempfile.TemporaryDirectory() as tmpdir:
+                filename = os.path.join(tmpdir, 'test.param')
+                with open(filename, 'wb') as f:
+                    f.write(('PARAM1 1.5\n%s\n' % line).encode('utf-8'))
+
+                newparms = mavparm.MAVParmDict()
+                newparms['PARAM1'] = 1.5
+                with contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO(), encoding='cp1252')):
+                    assert newparms.load(filename, mav=mav)
+                assert dict(newparms) == {'PARAM1': 1.5}
 
     def test_save_utf8(self):
         """Test that files are saved as UTF-8 with any default encoding"""
