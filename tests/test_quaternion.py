@@ -200,6 +200,24 @@ class QuaternionBaseTest(unittest.TestCase):
             np.testing.assert_almost_equal(v, v2)
 
 
+class QuaternionBaseGimbalLockTest(unittest.TestCase):
+
+    """Euler extraction at pitch +/- pi/2, where roll/yaw degenerate."""
+
+    def test_euler_round_trip_at_gimbal_lock(self):
+        for pitch in (np.pi / 2, -np.pi / 2):
+            for roll, yaw in [(0.0, 0.0), (0.3, 0.7), (-1.0, 0.2),
+                              (0.0, 1.2), (2.0, -2.5)]:
+                with self.subTest(pitch=pitch, roll=roll, yaw=yaw):
+                    q = QuaternionBase([roll, pitch, yaw])
+                    euler = QuaternionBase(q.q).euler
+                    self.assertAlmostEqual(euler[0], 0.0)
+                    self.assertAlmostEqual(euler[1], pitch)
+                    # The extracted angles must describe the same
+                    # orientation, even though roll is forced to zero.
+                    assert q.close(QuaternionBase(euler))
+
+
 class QuaternionTest(QuaternionBaseTest):
     """
     Class to test Quaternion
