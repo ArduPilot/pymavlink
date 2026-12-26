@@ -6,10 +6,11 @@ Copyright Andrew Tridgell 2011
 Released under GNU GPL version 3 or later
 '''
 
+import os
 import sys
 from argparse import ArgumentParser
 
-from pymavlink.generator import mavparse
+from pymavlink.generator import mavgen, mavparse
 
 
 def gen_value(f, i, language):
@@ -22,9 +23,12 @@ def gen_value(f, i, language):
         return repr(f.test_value.encode('ascii'))
 
     if f.array_length:
+        values = f.test_value
+        if type == 'int8_t':
+            values = [v - 256 if v > 127 else v for v in values]
         if language == 'C':
-            return '(const %s[]){%s}' % (type, ', '.join(map(str, f.test_value)))
-        return repr(f.test_value)
+            return '(const %s[]){%s}' % (type, ', '.join(map(str, values)))
+        return repr(values)
 
     if type in ['float', 'double']:
         return 17.0 + i*7
@@ -100,10 +104,22 @@ static void mavtest_generate_outputs(mavlink_channel_t chan)
 def main(argv=None):
     parser = ArgumentParser(description="This tool generate MAVLink test suite")
     parser.add_argument("-o", "--output", default="mavtest", help="output folder [default: %(default)s]")
+    parser.add_argument("--wire-protocol", choices=[mavparse.PROTOCOL_1_0, mavparse.PROTOCOL_2_0],
+                        default=mavgen.DEFAULT_WIRE_PROTOCOL, help="MAVLink protocol version [default: %(default)s]")
     parser.add_argument("definitions", metavar="XML", nargs="+", help="MAVLink definitions")
     args = parser.parse_args(argv)
 
-    definitions = [mavparse.MAVXML(fname, mavparse.PROTOCOL_2_0) for fname in args.definitions]
+    definitions = []
+    loaded = set()
+    pending = list(args.definitions)
+    while pending:
+        fname = os.path.abspath(pending.pop(0))
+        if fname in loaded:
+            continue
+        loaded.add(fname)
+        definition = mavparse.MAVXML(fname, args.wire_protocol)
+        definitions.append(definition)
+        pending.extend(os.path.join(os.path.dirname(fname), inc) for inc in definition.include)
     if mavparse.check_duplicates(definitions):
         sys.exit(1)
 
