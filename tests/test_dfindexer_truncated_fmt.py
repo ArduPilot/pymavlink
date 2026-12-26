@@ -50,3 +50,21 @@ def test_truncated_fmt_does_not_overread(tmp_path, fast_index, payload, expected
         timeout=60,
     )
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    "raw,slice_end,expected_fmt_offsets",
+    [
+        (b"\xa3\x95\x80\x05\x10", 4, []),
+        (fmt_record(0x81, 10) + b"\xa3\x95\x80\x05\x10", 89 + 4, [0]),
+    ],
+)
+def test_build_offsets_truncated_fmt_does_not_overread_slice(raw, slice_end, expected_fmt_offsets):
+    from pymavlink import dfindexer
+
+    if not dfindexer.available:
+        pytest.skip("dfindexer C extension is not built")
+    # Put a non-zero length byte right past the slice end so an over-read
+    # returns a bogus FMT offset instead of stopping on zero-padded mmap space.
+    offsets = dfindexer.build_offsets(memoryview(raw)[:slice_end], 0x80, 89, 3, 4, 0xA3, 0x95)
+    assert offsets[0x80] == expected_fmt_offsets
