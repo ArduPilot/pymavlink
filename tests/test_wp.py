@@ -228,6 +228,19 @@ class MAVWPTest(unittest.TestCase):
             with open(filename, "rb") as f:
                 self.assertIn(("# %s" % comment).encode("utf-8"), f.read())
 
+    def test_non_ascii_error_message(self):
+        """Test that the error for a rejected file can be printed"""
+        plan = '{"fileType": "Plan", "mission": {"version": %s, "items": [{"type": %s}]}}'
+        for text in "測定", plan % ('"測定"', '"SimpleItem"'), plan % ("2", '"測定"'):
+            with self.subTest(text=text), tempfile.TemporaryDirectory() as directory:
+                filename = os.path.join(directory, "mission.txt")
+                with open(filename, "wb") as f:
+                    f.write(text.encode("utf-8"))
+
+                with self.assertRaises(mavwp.MAVWPError) as context:
+                    mavwp.MAVWPLoader().load(filename)
+                str(context.exception).encode("cp1252")
+
     def test_load_plan(self):
         '''test loading the mission from a QGroundControl .plan file'''
         loader = mavwp.MAVWPLoader()
@@ -670,6 +683,22 @@ class NonAsciiCommentsTest(unittest.TestCase):
                     f.write(content.encode("cp932"))
                 with self.assertRaises(UnicodeDecodeError):
                     loader_class().load(filename)
+
+    def test_non_ascii_line_error_message(self):
+        """Test that the error for a rejected fence or rally line can be printed"""
+        for loader_class, line, error in (
+                (mavwp.MissionItemProtocol_Fence, "1 2 測定\n", mavwp.MAVFenceError),
+                (mavwp.MAVFenceLoader, "1 2 測定\n", mavwp.MAVFenceError),
+                (mavwp.MissionItemProtocol_Rally, "RALLY 1 2 測定\n", mavwp.MAVRallyError),
+                (mavwp.MAVRallyLoader, "RALLY 1 2 測定\n", mavwp.MAVRallyError)):
+            with self.subTest(loader=loader_class.__name__), tempfile.TemporaryDirectory() as directory:
+                filename = os.path.join(directory, "points.txt")
+                with open(filename, "wb") as f:
+                    f.write(line.encode("utf-8"))
+
+                with self.assertRaises(error) as context:
+                    loader_class().load(filename)
+                str(context.exception).encode("cp1252")
 
 class LegacyRallyTest(unittest.TestCase):
     def test_save_preserves_landing_heading(self):

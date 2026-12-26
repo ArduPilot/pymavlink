@@ -115,7 +115,7 @@ class MAVParmDict(dict):
             line = line.replace(',',' ')
             a = line.split()
             if len(a) != 2:
-                print("Invalid line: %s" % line)
+                print("Invalid line: %a" % line)
                 continue
             # some parameters should not be loaded from files
             if use_excludes and a[0].upper() in [str(e).upper() for e in self.exclude_load]:
@@ -131,13 +131,13 @@ class MAVParmDict(dict):
                 # would overflow that encoding partway through an upload
                 struct.pack('>f', float(numeric_value))
             except (ValueError, OverflowError):
-                print("Invalid line: %s" % line)
+                print("Invalid line: %a" % line)
                 continue
 
             if mav is not None:
                 if check:
                     if a[0] not in list(self.keys()):
-                        print("Unknown parameter %s" % a[0])
+                        print("Unknown parameter %a" % a[0])
                         continue
                     old_value = self.__getitem__(a[0])
                     if math.fabs(old_value - numeric_value) <= self.mindelta:
