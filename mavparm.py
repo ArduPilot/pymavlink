@@ -80,7 +80,7 @@ class MAVParmDict(dict):
 
     def save(self, filename, wildcard='*', verbose=False):
         '''save parameters to a file'''
-        f = open(filename, mode='w')
+        f = open(filename, mode='w', encoding='utf-8')
         k = list(self.keys())
         k.sort()
         count = 0
@@ -100,13 +100,14 @@ class MAVParmDict(dict):
     def load(self, filename, wildcard='*', mav=None, check=True, use_excludes=True):
         '''load parameters from a file'''
         try:
-            f = open(filename, mode='r')
+            f = open(filename, mode='r', encoding='utf-8')
         except Exception as e:
             print("Failed to open file '%s': %s" % (filename, str(e)))
             return False
         count = 0
         changed = 0
-        for line in f:
+        # decode the whole file first, a wrong byte must not stop an upload partway
+        for line in f.readlines():
             # strip comments, which may be at the end of a line
             line = line.split('#')[0].strip()
             if not line:
@@ -114,7 +115,7 @@ class MAVParmDict(dict):
             line = line.replace(',',' ')
             a = line.split()
             if len(a) != 2:
-                print("Invalid line: %s" % line)
+                print("Invalid line: %a" % line)
                 continue
             # some parameters should not be loaded from files
             if use_excludes and a[0].upper() in [str(e).upper() for e in self.exclude_load]:
@@ -130,13 +131,13 @@ class MAVParmDict(dict):
                 # would overflow that encoding partway through an upload
                 struct.pack('>f', float(numeric_value))
             except (ValueError, OverflowError):
-                print("Invalid line: %s" % line)
+                print("Invalid line: %a" % line)
                 continue
 
             if mav is not None:
                 if check:
                     if a[0] not in list(self.keys()):
-                        print("Unknown parameter %s" % a[0])
+                        print("Unknown parameter %a" % a[0])
                         continue
                     old_value = self.__getitem__(a[0])
                     if math.fabs(old_value - numeric_value) <= self.mindelta:

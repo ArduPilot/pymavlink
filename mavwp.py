@@ -261,7 +261,7 @@ class MissionItemProtocol(object):
     def load(self, filename):
         '''load waypoints from a file.
         returns number of waypoints loaded'''
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         version_line = f.readline().strip()
         if version_line.startswith("{"):
             # QGroundControl .plan file (JSON)
@@ -275,7 +275,7 @@ class MissionItemProtocol(object):
             readfn = self._read_waypoints_pb_110
         else:
             f.close()
-            raise MAVWPError("Unsupported waypoint format '%s'" % version_line)
+            raise MAVWPError("Unsupported waypoint format %a" % version_line)
 
         self.clear()
         readfn(f)
@@ -305,7 +305,7 @@ class MissionItemProtocol(object):
 
     def save(self, filename):
         '''save waypoints to a file'''
-        f = open(filename, mode='w')
+        f = open(filename, mode='w', encoding='utf-8')
         f.write("QGC WPL 110\n")
         for w in self.wpoints:
             if getattr(w, 'comment', None):
@@ -496,7 +496,7 @@ class MAVWPLoader(MissionItemProtocol):
         WPL files, item 0 is the planned home position'''
         mission = plan['mission']
         if mission.get('version') != 2:
-            raise MAVWPError("unsupported plan mission version %s" % mission.get('version'))
+            raise MAVWPError("unsupported plan mission version %a" % mission.get('version'))
         home = mission.get('plannedHomePosition') or [0, 0, 0]
         items = [self._plan_item(mavutil.mavlink.MAV_FRAME_GLOBAL,
                                  mavutil.mavlink.MAV_CMD_NAV_WAYPOINT,
@@ -504,7 +504,7 @@ class MAVWPLoader(MissionItemProtocol):
         seq_for_jump_id = {}
         for item in mission['items']:
             if item.get('type') != 'SimpleItem':
-                raise MAVWPError("unsupported plan item: %s %s" % (
+                raise MAVWPError("unsupported plan item: %a %a" % (
                     item.get('type'), item.get('complexItemType', '')))
             if 'doJumpId' in item:
                 seq_for_jump_id[item['doJumpId']] = len(items)
@@ -626,7 +626,7 @@ class MAVWPLoader(MissionItemProtocol):
 
 def get_first_line_from_file(filename):
     '''return line from filename that doesn't start with a #'''
-    f = open(filename, mode='r')
+    f = open(filename, mode='r', encoding='utf-8')
     while True:
         line = f.readline().strip()
         if len(line) == 0:
@@ -698,7 +698,7 @@ class MissionItemProtocol_Fence(MissionItemProtocol):
             return super(MissionItemProtocol_Fence, self).load(filename)
 
         # shamelessly copy-and-pasted from traditional loader, below
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         points = []
         for line in f:
             if line.startswith('#'):
@@ -708,7 +708,7 @@ class MissionItemProtocol_Fence(MissionItemProtocol):
                 continue
             a = line.split()
             if len(a) != 2:
-                raise MAVFenceError("invalid fence point line: %s" % line)
+                raise MAVFenceError("invalid fence point line: %a" % line)
             points.append((float(a[0]),float(a[1])))
         f.close()
 
@@ -806,7 +806,7 @@ class MissionItemProtocol_Rally(MissionItemProtocol):
         # this code shamelessly copy-and-pasted from the old
         # MAVWPLoader, below
         seq = 0
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         for line in f:
             if line.startswith('#'):
                 continue
@@ -815,7 +815,7 @@ class MissionItemProtocol_Rally(MissionItemProtocol):
                 continue
             a = line.split()
             if len(a) != 7:
-                raise MAVRallyError("invalid rally file line: %s" % line)
+                raise MAVRallyError("invalid rally file line: %a" % line)
 
             if (a[0].lower() == "rally"):
                 lat_deg = float(a[1])
@@ -929,7 +929,7 @@ class MAVRallyLoader(object):
     def load(self, filename):
         '''load rally and rally_land points from a file.
          returns number of points loaded'''
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         self.clear()
         for line in f:
             if line.startswith('#'):
@@ -939,7 +939,7 @@ class MAVRallyLoader(object):
                 continue
             a = line.split()
             if len(a) != 7:
-                raise MAVRallyError("invalid rally file line: %s" % line)
+                raise MAVRallyError("invalid rally file line: %a" % line)
 
             if (a[0].lower() == "rally"):
                 self.create_and_append_rally_point(float(a[1]) * 1e7, float(a[2]) * 1e7,
@@ -1006,7 +1006,7 @@ class MAVFenceLoader(object):
     def load(self, filename):
         '''load points from a file.
         returns number of points loaded'''
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         self.clear()
         for line in f:
             if line.startswith('#'):
@@ -1016,7 +1016,7 @@ class MAVFenceLoader(object):
                 continue
             a = line.split()
             if len(a) != 2:
-                raise MAVFenceError("invalid fence point line: %s" % line)
+                raise MAVFenceError("invalid fence point line: %a" % line)
             self.add_latlon(float(a[0]), float(a[1]))
         f.close()
         return len(self.points)
