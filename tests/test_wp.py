@@ -211,6 +211,23 @@ class MAVWPTest(unittest.TestCase):
             json.dump(plan, f)
         return filename
 
+    def test_non_ascii_comments(self):
+        """Test that UTF-8 comments can be loaded and saved with any default encoding"""
+        comment = "2号機 測定 25°C"
+        with tempfile.TemporaryDirectory() as directory:
+            filename = os.path.join(directory, "mission.txt")
+            with open(filename, "wb") as f:
+                f.write(("QGC WPL 110\n# %s\n0\t1\t0\t16\t0\t0\t0\t0\t-35.363262\t149.165237\t584\t1\n"
+                         % comment).encode("utf-8"))
+
+            loader = mavwp.MAVWPLoader()
+            self.assertEqual(loader.load(filename), 1)
+            self.assertEqual(loader.wp(0).comment.strip(), comment)
+
+            loader.save(filename)
+            with open(filename, "rb") as f:
+                self.assertIn(("# %s" % comment).encode("utf-8"), f.read())
+
     def test_load_plan(self):
         '''test loading the mission from a QGroundControl .plan file'''
         loader = mavwp.MAVWPLoader()
@@ -627,6 +644,32 @@ class RallyTest(unittest.TestCase):
         self.assertEqual(loader.count(), 1)
         self.assertEqual(loader.wp(0).frame, mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT)
         self.assertEqual(loader.wp(0).z, 40)
+
+class NonAsciiCommentsTest(unittest.TestCase):
+    def test_load(self):
+        """Test that comments in mission, fence and rally files are read as UTF-8"""
+        mission = "QGC WPL 110\n# 測定\n0\t1\t0\t16\t0\t0\t0\t0\t-35.3\t149.1\t584\t1\n"
+        fence = "# 測定\n-35.1 149.1\n-35.2 149.0\n-35.2 149.2\n-35.0 149.2\n-35.2 149.0\n"
+        rally = "# 測定\nRALLY -35.1 149.1 100 40 0 0\n"
+        for loader_class, content, count in (
+                (mavwp.MAVWPLoader, mission, 1),
+                (mavwp.MissionItemProtocol_Fence, fence, 4),
+                (mavwp.MAVFenceLoader, fence, 5),
+                (mavwp.MissionItemProtocol_Rally, rally, 1),
+                (mavwp.MAVRallyLoader, rally, 1)):
+            with self.subTest(loader=loader_class.__name__), tempfile.TemporaryDirectory() as directory:
+                filename = os.path.join(directory, "points.txt")
+                with open(filename, "wb") as f:
+                    f.write(content.encode("utf-8"))
+                loader = loader_class()
+                loader.load(filename)
+                get_count = getattr(loader, "count", None) or loader.rally_count
+                self.assertEqual(get_count(), count)
+
+                with open(filename, "wb") as f:
+                    f.write(content.encode("cp932"))
+                with self.assertRaises(UnicodeDecodeError):
+                    loader_class().load(filename)
 
 class LegacyRallyTest(unittest.TestCase):
     def test_save_preserves_landing_heading(self):

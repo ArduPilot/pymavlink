@@ -261,7 +261,7 @@ class MissionItemProtocol(object):
     def load(self, filename):
         '''load waypoints from a file.
         returns number of waypoints loaded'''
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         version_line = f.readline().strip()
         if version_line.startswith("{"):
             # QGroundControl .plan file (JSON)
@@ -305,7 +305,7 @@ class MissionItemProtocol(object):
 
     def save(self, filename):
         '''save waypoints to a file'''
-        f = open(filename, mode='w')
+        f = open(filename, mode='w', encoding='utf-8')
         f.write("QGC WPL 110\n")
         for w in self.wpoints:
             if getattr(w, 'comment', None):
@@ -626,7 +626,7 @@ class MAVWPLoader(MissionItemProtocol):
 
 def get_first_line_from_file(filename):
     '''return line from filename that doesn't start with a #'''
-    f = open(filename, mode='r')
+    f = open(filename, mode='r', encoding='utf-8')
     while True:
         line = f.readline().strip()
         if len(line) == 0:
@@ -698,7 +698,7 @@ class MissionItemProtocol_Fence(MissionItemProtocol):
             return super(MissionItemProtocol_Fence, self).load(filename)
 
         # shamelessly copy-and-pasted from traditional loader, below
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         points = []
         for line in f:
             if line.startswith('#'):
@@ -806,7 +806,7 @@ class MissionItemProtocol_Rally(MissionItemProtocol):
         # this code shamelessly copy-and-pasted from the old
         # MAVWPLoader, below
         seq = 0
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         for line in f:
             if line.startswith('#'):
                 continue
@@ -929,7 +929,7 @@ class MAVRallyLoader(object):
     def load(self, filename):
         '''load rally and rally_land points from a file.
          returns number of points loaded'''
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         self.clear()
         for line in f:
             if line.startswith('#'):
@@ -1006,7 +1006,7 @@ class MAVFenceLoader(object):
     def load(self, filename):
         '''load points from a file.
         returns number of points loaded'''
-        f = open(filename, mode='r')
+        f = open(filename, mode='r', encoding='utf-8')
         self.clear()
         for line in f:
             if line.startswith('#'):
