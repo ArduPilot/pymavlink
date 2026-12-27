@@ -33,6 +33,14 @@ class VectorTest(unittest.TestCase):
         assert v1 != v3
         assert str(v1) == "Vector3(1.00, 0.20, -3.00)"
 
+    def test_equality_other_types(self):
+        """comparing with something that is not a Vector3 is unequal, not an error"""
+        v = Vector3(1, 2, 3)
+        assert not (v == None)  # noqa: E711
+        assert v != None  # noqa: E711
+        assert v != "vector"
+        assert v in [None, Vector3(1, 2, 3)]
+
 
     def test_maths(self):
         """Test simple maths"""
@@ -84,6 +92,14 @@ class MatrixTest(unittest.TestCase):
 
         assert str(m1) == 'Matrix3((1.00, 0.00, 0.00), (1.00, 5.00, 0.00), (1.00, 0.00, -7.00))'
         assert str(m2) == 'Matrix3((1.00, 0.00, 0.00), (0.00, 1.00, 0.00), (0.00, 0.00, 1.00))'
+
+    def test_equality_other_types(self):
+        """comparing with something that is not a Matrix3 is unequal, not an error"""
+        m = Matrix3()
+        assert not (m == None)  # noqa: E711
+        assert m != None  # noqa: E711
+        assert m != Vector3()
+        assert m in [None, Matrix3()]
 
     def test_maths(self):
         m1 = Matrix3(Vector3(1, 0, 0), Vector3(1, 5, 0), Vector3(1, 0, -7))
