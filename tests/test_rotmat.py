@@ -39,6 +39,7 @@ class VectorTest(unittest.TestCase):
         assert not (v == None)  # noqa: E711
         assert v != None  # noqa: E711
         assert v != "vector"
+        assert (v != np.array([1, 2, 3])).all()
         assert v in [None, Vector3(1, 2, 3)]
 
 
@@ -99,6 +100,7 @@ class MatrixTest(unittest.TestCase):
         assert not (m == None)  # noqa: E711
         assert m != None  # noqa: E711
         assert m != Vector3()
+        assert (m != np.array([1, 2, 3])).all()
         assert m in [None, Matrix3()]
 
     def test_maths(self):
