@@ -206,11 +206,14 @@ def null_term(string):
 
 class DFMessage(object):
     def __init__(self, fmt, elements, apply_multiplier, parent):
-        self.fmt = fmt
-        self._elements = elements
-        self._apply_multiplier = apply_multiplier
-        self._fieldnames = fmt.columns
-        self._parent = parent
+        # none of these are message fields, so bypass our __setattr__;
+        # this is run for every message in the log
+        setter = object.__setattr__
+        setter(self, 'fmt', fmt)
+        setter(self, '_elements', elements)
+        setter(self, '_apply_multiplier', apply_multiplier)
+        setter(self, '_fieldnames', fmt.columns)
+        setter(self, '_parent', parent)
 
     def to_dict(self):
         d = {'mavpackettype': self.fmt.name}
@@ -223,35 +226,41 @@ class DFMessage(object):
     def __getattr__(self, field):
         '''override field getter'''
         try:
-            i = self.fmt.colhash[field]
+            fmt = self.fmt
+            i = fmt.colhash[field]
         except Exception:
             raise AttributeError(field)
-        if self.fmt.msg_fmts[i] == 'Z' and self.fmt.name == 'FILE':
+        v = self._elements[i]
+        msg_type = fmt.msg_types[i]
+        mult = fmt.msg_mults[i]
+        if mult is None and type(v) is msg_type and msg_type is not str:
+            # already the right type with nothing to scale, which is
+            # the case for most fields in a binary log
+            return v
+        if fmt.msg_fmts[i] == 'Z' and fmt.name == 'FILE':
             # special case for FILE contents as bytes
-            return self._elements[i]
-        if isinstance(self._elements[i], bytes):
+            return v
+        if isinstance(v, bytes):
             try:
-                v = self._elements[i].decode("utf-8")
+                v = v.decode("utf-8")
             except UnicodeDecodeError:
                 # try western europe
-                v = self._elements[i].decode("ISO-8859-1")
-        else:
-            v = self._elements[i]
-        if self.fmt.format[i] == 'a':
+                v = v.decode("ISO-8859-1")
+        if fmt.format[i] == 'a':
             pass
-        elif self.fmt.format[i] != 'M' or self._apply_multiplier:
-            v = self.fmt.msg_types[i](v)
-        if self.fmt.msg_types[i] == str:
+        elif fmt.format[i] != 'M' or self._apply_multiplier:
+            v = msg_type(v)
+        if msg_type == str:
             v = null_term(v)
-        if self.fmt.msg_mults[i] is not None and self._apply_multiplier:
+        if mult is not None and self._apply_multiplier:
             # For reasons relating to floating point accuracy, you get a more
             # accurate result by dividing by 1e2 or 1e7 than multiplying by
             # 1e-2 or 1e-7
-            if self.fmt.msg_mults[i] > 0.0 and self.fmt.msg_mults[i] < 1.0:
-                divisor = 1/self.fmt.msg_mults[i]
+            if mult > 0.0 and mult < 1.0:
+                divisor = 1/mult
                 v /= divisor
             else:
-                v *= self.fmt.msg_mults[i]
+                v *= mult
         return v
 
     def __setattr__(self, field, value):
