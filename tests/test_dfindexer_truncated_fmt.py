@@ -1,4 +1,5 @@
 """DFReader_binary must not over-read or crash on a truncated trailing FMT record."""
+import json
 import os
 import struct
 import subprocess
@@ -21,6 +22,21 @@ while True:
     if m.get_type() == "FMT":
         fmt_msgs.append(m)
 assert len(fmt_msgs) == expected_fmt_count, (len(fmt_msgs), expected_fmt_count)
+"""
+
+SLICE_CHECK = """
+import json
+import sys
+from pymavlink import dfindexer
+if not dfindexer.available:
+    sys.exit(77)
+raw = bytes.fromhex(sys.argv[1])
+slice_end = int(sys.argv[2])
+expected = json.loads(sys.argv[3])
+# Put a non-zero length byte right past the slice end so an over-read
+# returns a bogus FMT offset instead of stopping on zero-padded mmap space.
+offsets = dfindexer.build_offsets(memoryview(raw)[:slice_end], 0x80, 89, 3, 4, 0xA3, 0x95)
+assert offsets[0x80] == expected, (offsets[0x80], expected)
 """
 
 
@@ -59,12 +75,16 @@ def test_truncated_fmt_does_not_overread(tmp_path, fast_index, payload, expected
         (fmt_record(0x81, 10) + b"\xa3\x95\x80\x05\x10", 89 + 4, [0]),
     ],
 )
-def test_build_offsets_truncated_fmt_does_not_overread_slice(raw, slice_end, expected_fmt_offsets):
-    from pymavlink import dfindexer
-
-    if not dfindexer.available:
+def test_build_offsets_truncated_fmt_does_not_overread_slice(tmp_path, raw, slice_end, expected_fmt_offsets):
+    # Run from tmp_path so Python imports the installed package with the built
+    # dfindexer extension rather than the unbuilt source tree.
+    result = subprocess.run(
+        [sys.executable, "-c", SLICE_CHECK, raw.hex(), str(slice_end), json.dumps(expected_fmt_offsets)],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if result.returncode == 77:
         pytest.skip("dfindexer C extension is not built")
-    # Put a non-zero length byte right past the slice end so an over-read
-    # returns a bogus FMT offset instead of stopping on zero-padded mmap space.
-    offsets = dfindexer.build_offsets(memoryview(raw)[:slice_end], 0x80, 89, 3, 4, 0xA3, 0x95)
-    assert offsets[0x80] == expected_fmt_offsets
+    assert result.returncode == 0, result.stderr
