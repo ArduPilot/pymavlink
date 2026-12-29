@@ -28,7 +28,7 @@ def sigloss(logfile):
                                       notimestamps=args.notimestamps,
                                       robust_parsing=args.robust)
 
-    last_t = 0
+    last_t = None
 
     types = args.types
     if types is not None:
@@ -46,7 +46,9 @@ def sigloss(logfile):
             t = m.usec / 1.0e6
         else:
             t = m._timestamp
-        if last_t != 0:
+        # Zero is a valid boot time in usec. Log readers can also assign
+        # zero to untimed records such as DataFlash format definitions.
+        if last_t is not None and (args.notimestamps or last_t != 0):
             if t - last_t > args.deltat:
                 print("Sig lost for %.1fs at %s" % (t-last_t, time.asctime(time.localtime(t))))
         last_t = t
