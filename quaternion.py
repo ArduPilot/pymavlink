@@ -427,8 +427,12 @@ class QuaternionBase(object):
                               dcm[0][2] + dcm[1][1]) + phi)
         elif abs(theta + np.pi/2) < 1.0e-3:
             phi = 0.0
-            psi = np.arctan2(dcm[1][2] - dcm[0][1],
-                             dcm[0][2] + dcm[1][1] - phi)
+            # At pitch -pi/2 only roll + yaw is observable; with roll
+            # forced to zero, yaw must carry that sum.  The DCM entries
+            # give -(dcm[0][1] + dcm[1][2]) = 2*sin(roll + yaw) and
+            # dcm[1][1] - dcm[0][2] = 2*cos(roll + yaw).
+            psi = np.arctan2(-(dcm[0][1] + dcm[1][2]),
+                             dcm[1][1] - dcm[0][2])
         else:
             phi = np.arctan2(dcm[2][1], dcm[2][2])
             psi = np.arctan2(dcm[1][0], dcm[0][0])
