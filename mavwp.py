@@ -317,6 +317,35 @@ class MissionItemProtocol(object):
             f.write('QGC WPL PB 110\n')
             f.write(text_format.MessageToString(mission))
 
+    def _float_xy(self, w):
+        '''return x/y of w as a MISSION_ITEM carries them, as written in
+        QGC WPL and QGroundControl plan files'''
+        x = w.x
+        y = w.y
+        if w.get_type() == 'MISSION_ITEM_INT':
+            # INT32_MAX in x or y means "not set", like NaN in MISSION_ITEM
+            if x == INT32_MAX:
+                x = float('nan')
+            if y == INT32_MAX:
+                y = float('nan')
+            # a position is scaled: latitude/longitude by 1e7, local x/y
+            # in metres by 1e4.  So are DO_SET_ACTUATOR's actuator 5/6, by
+            # 1e7 in any frame.  Other commands carry plain values
+            if w.command == MAV_CMD_DO_SET_ACTUATOR:
+                x /= 1.0e7
+                y /= 1.0e7
+            elif (self.is_location_command(w.command) or
+                    w.command in LOCATION_COMMANDS_WITHOUT_HASLOCATION):
+                frame = mavutil.mavlink.enums['MAV_FRAME'].get(w.frame)
+                name = frame.name if frame is not None else ''
+                if name.startswith('MAV_FRAME_GLOBAL'):
+                    x /= 1.0e7
+                    y /= 1.0e7
+                elif name.startswith(('MAV_FRAME_LOCAL', 'MAV_FRAME_BODY')):
+                    x /= 1.0e4
+                    y /= 1.0e4
+        return (x, y)
+
     def save(self, filename):
         '''save waypoints to a file'''
         f = open(filename, mode='w', encoding='utf-8')
@@ -324,10 +353,11 @@ class MissionItemProtocol(object):
         for w in self.wpoints:
             if getattr(w, 'comment', None):
                 f.write("# %s\n" % w.comment)
+            (x, y) = self._float_xy(w)
             # Mission Planner's .NET Framework parser requires this NaN spelling.
             values = ["NaN" if math.isnan(value) else "%f" % value
                       for value in (w.param1, w.param2, w.param3, w.param4,
-                                    w.x, w.y, w.z)]
+                                    x, y, w.z)]
             f.write("%u\t%u\t%u\t%u\t%s\t%u\n" % (
                 w.seq, w.current, w.frame, w.command,
                 '\t'.join(values), w.autocontinue))
@@ -535,30 +565,7 @@ class MAVWPLoader(MissionItemProtocol):
     def _plan_params(self, w):
         '''return param1-4 and x/y/z of w as written in a QGroundControl
         plan, with NaN as None (JSON null)'''
-        x = w.x
-        y = w.y
-        if w.get_type() == 'MISSION_ITEM_INT':
-            # INT32_MAX in x or y means "not set", like NaN in MISSION_ITEM
-            if x == INT32_MAX:
-                x = float('nan')
-            if y == INT32_MAX:
-                y = float('nan')
-            # a position is scaled: latitude/longitude by 1e7, local x/y
-            # in metres by 1e4.  So are DO_SET_ACTUATOR's actuator 5/6, by
-            # 1e7 in any frame.  Other commands carry plain values
-            if w.command == MAV_CMD_DO_SET_ACTUATOR:
-                x /= 1.0e7
-                y /= 1.0e7
-            elif (self.is_location_command(w.command) or
-                    w.command in LOCATION_COMMANDS_WITHOUT_HASLOCATION):
-                frame = mavutil.mavlink.enums['MAV_FRAME'].get(w.frame)
-                name = frame.name if frame is not None else ''
-                if name.startswith('MAV_FRAME_GLOBAL'):
-                    x /= 1.0e7
-                    y /= 1.0e7
-                elif name.startswith(('MAV_FRAME_LOCAL', 'MAV_FRAME_BODY')):
-                    x /= 1.0e4
-                    y /= 1.0e4
+        (x, y) = self._float_xy(w)
         params = [w.param1, w.param2, w.param3, w.param4, x, y, w.z]
         return [None if math.isnan(p) else p for p in params]
 
