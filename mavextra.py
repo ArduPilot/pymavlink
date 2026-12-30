@@ -861,18 +861,16 @@ def mix2(servo1, servo2, mixtype=1, gain=0.5):
     return v2
 
 def wrap_180(angle):
-    if angle > 180:
-        angle -= 360.0
-    if angle < -180:
-        angle += 360.0
+    '''wrap an angle to -180..180 degrees'''
+    if angle > 180 or angle < -180:
+        angle = (angle + 180) % 360.0 - 180
     return angle
 
 
 def wrap_360(angle):
-    if angle > 360:
-        angle -= 360.0
-    if angle < 0:
-        angle += 360.0
+    '''wrap an angle to 0..360 degrees'''
+    if angle > 360 or angle < 0:
+        angle %= 360.0
     return angle
 
 class DCM_State(object):

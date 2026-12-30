@@ -116,3 +116,17 @@ def test_terrain_margin_lat_lon_nan_end_position(monkeypatch):
     # a NaN end position still raises, as it did before equal points were handled
     with pytest.raises(ValueError):
         mavextra.terrain_margin_lat_lon(-35.0, 149.0, 150.0, float("nan"), 149.0, 120.0)
+
+
+@pytest.mark.parametrize("angle, expected", [
+    (-725, 355), (-360, 0), (-90, 270), (0, 0), (360, 360), (450, 90), (725, 5),
+])
+def test_wrap_360(angle, expected):
+    assert mavextra.wrap_360(angle) == expected
+
+
+@pytest.mark.parametrize("angle, expected", [
+    (-725, -5), (-270, 90), (-180, -180), (0, 0), (180, 180), (270, -90), (725, 5),
+])
+def test_wrap_180(angle, expected):
+    assert mavextra.wrap_180(angle) == expected
