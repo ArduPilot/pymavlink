@@ -116,3 +116,13 @@ def test_terrain_margin_lat_lon_nan_end_position(monkeypatch):
     # a NaN end position still raises, as it did before equal points were handled
     with pytest.raises(ValueError):
         mavextra.terrain_margin_lat_lon(-35.0, 149.0, 150.0, float("nan"), 149.0, 120.0)
+
+
+def test_sawtooth_uses_time_since_boot():
+    # ATTITUDE has time_boot_ms; one period is 5 minutes, so 2.5 minutes is halfway up
+    attitude = SimpleNamespace(time_boot_ms=150000)
+    assert mavextra.sawtooth(attitude) == pytest.approx(1.0)
+    attitude.time_boot_ms = 450000  # 7.5 minutes: halfway back down
+    assert mavextra.sawtooth(attitude) == pytest.approx(1.0)
+    attitude.time_boot_ms = 300000  # 5 minutes: the top
+    assert mavextra.sawtooth(attitude) == pytest.approx(2.0)
