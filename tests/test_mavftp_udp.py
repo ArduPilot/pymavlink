@@ -39,6 +39,7 @@ from pymavlink.mavftp import (
     OP_ListDirectoryWithTime,
     OP_Nack,
     OP_OpenFileRO,
+    OP_ReadFile,
     OP_RemoveFile,
     OP_ResetSessions,
     OP_TerminateSession,
@@ -190,6 +191,14 @@ class FTPUDPResponder(  # pylint: disable=too-many-instance-attributes
                         payload=b"data",
                         burst_complete=1,
                         session=42,
+                    )
+                elif request.opcode == OP_ReadFile:
+                    self.send_reply(
+                        message,
+                        request,
+                        OP_Ack,
+                        payload=b"data"[request.offset:request.offset + request.size],
+                        session=request.session,
                     )
                 elif request.opcode == OP_TerminateSession:
                     self.send_reply(message, request, OP_Ack)
@@ -408,6 +417,32 @@ class TestMAVFTPUDP(unittest.TestCase):
             ],
         )
         self.assertEqual(self.responder.envelopes, [(0, 1, 1, 250, 190)] * 4)
+
+    def test_real_udp_download_without_burst_reads_chunks(self):
+        """Given burst_read 0, when get receives a file, then it is read one ReadFile chunk at a time."""
+        self.ftp.ftp_settings.burst_read = 0
+        self.ftp.ftp_settings.burst_read_size = 3
+        self.ftp.ftp_settings.max_backlog = 1
+        self.assertEqual(self.ftp.cmd_get(["remote.bin", "-"]).error_code, FtpError.Success)
+        stdout = BinaryStdout()
+        with patch.object(sys, "stdout", stdout), self.assertLogs(level="INFO") as logs:
+            result = self.ftp.process_ftp_reply("get", timeout=5)
+
+        self.assertEqual(result.error_code, FtpError.Success)
+        self.assertEqual(stdout.buffer.getvalue(), b"data")
+        # The finish report counts the chunks read, not a burst position.
+        self.assertTrue(any("(4 bytes" in line for line in logs.output), logs.output)
+        self.assertEqual(
+            [(request.opcode, request.session, request.offset, request.size)
+             for request in self.responder.requests],
+            [
+                (OP_ResetSessions, 0, 0, 0),
+                (OP_OpenFileRO, 0, 0, len(b"remote.bin")),
+                (OP_ReadFile, 42, 0, 3),
+                (OP_ReadFile, 42, 3, 1),
+                (OP_TerminateSession, 42, 0, 0),
+            ],
+        )
 
     def test_real_udp_crc_compare_round_trip(self):
         """CRC comparison exchanges multiple real MAVLink FTP requests."""
