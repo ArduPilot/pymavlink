@@ -142,7 +142,8 @@ def test_c_no_per_message_target_system_getters(tmp_path, protocol):
                                  '-fsyntax-only', str(source)], text=True, capture_output=True)
         assert result.returncode != 0
         assert getter in result.stderr
-        assert 'implicit declaration' in result.stderr
+        # Apple Clang reports "call to undeclared function" with the same warning option.
+        assert 'implicit-function-declaration' in result.stderr or 'implicit declaration' in result.stderr
 
 
 def test_java_rejects_unknown_flags_and_unverified_signatures(tmp_path, streams):
