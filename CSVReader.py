@@ -29,6 +29,15 @@ from . import mavutil
 from . import mavextra
 from . import mavexpression
 
+class _MissingFieldError(AttributeError, IndexError):
+    '''A declared column is absent from a short row.
+
+    AttributeError so hasattr()/getattr(..., default) behave, and
+    IndexError so condition evaluation (which catches IndexError for
+    a missing value) skips the row instead of stopping.
+    '''
+    pass
+
 class CSVMessage(object):
     def __init__(self, message_type, fmt, line):
         self.fmt = fmt
@@ -57,11 +66,34 @@ class CSVMessage(object):
 
     def __getattr__(self, field):
         '''override field getter'''
+        # __getattr__ must raise AttributeError for an attribute it
+        # cannot provide, or hasattr()/getattr(..., default) on
+        # optional attributes (e.g. _timestamp_monotonic) raise
+        # instead.  (_timestamp can still raise ValueError for a
+        # non-numeric first column, as before.)
+        fmt = self.__dict__.get('fmt')
+        if fmt is None:
+            raise AttributeError(field)
         if field == '_timestamp':
-            if self.fmt.timestamp_expression is not None:
-                return mavexpression.evaluate_expression(self.fmt.timestamp_expression, self.fmt.messages)
+            if fmt.timestamp_expression is not None:
+                try:
+                    return mavexpression.evaluate_expression(fmt.timestamp_expression, fmt.messages)
+                except AttributeError as e:
+                    # e.g. a mistyped field name in the expression.
+                    # Raising AttributeError here would be swallowed
+                    # by getattr(m, '_timestamp', 0.0) in generic log
+                    # code, silently timestamping every row at zero.
+                    raise ValueError(
+                        'bad timestamp_expression %r: %s' % (fmt.timestamp_expression, e)) from e
+            if not self.line:
+                raise AttributeError(field)
             return int(self.line[0])
-        return self.line[self.fmt.field_offset[field]]
+        offset = fmt.field_offset.get(field)
+        if offset is None:
+            raise AttributeError(field)
+        if offset >= len(self.line):
+            raise _MissingFieldError(field)
+        return self.line[offset]
 
 class CSVFormat(object):
     def __init__(self, headings, messages, timestamp_expression=None):
@@ -121,20 +153,23 @@ class CSVReader(object):
             self.linecount = self.count_lines()
         return self.linecount
 
+    @staticmethod
+    def _is_blank_line(line):
+        # blank lines are yielded by the csv module as [] (or as
+        # whitespace-only entries)
+        return not line or not any(entry.strip() for entry in line)
+
     def count_lines(self):
         self._rewind()
-        count = 0
-        while True:
-            try:
-                if count == 0:
-                    if self._parse_next() == None:
-                        raise StopIteration
-                else:
-                    next(self.reader)
+        if self._parse_next() is None:
+            self._rewind()
+            return 0
+        count = 1
+        for line in self.reader:
+            if not self._is_blank_line(line):
                 count += 1
-            except StopIteration:
-                self._rewind()
-                return count
+        self._rewind()
+        return count
 
     def rewind(self):
         self._rewind()
@@ -185,10 +220,13 @@ class CSVReader(object):
     def _parse_next(self):
         '''read one message, returning it as an object'''
 
-        try:
-            line = next(self.reader)
-        except StopIteration:
-            return None
+        while True:
+            try:
+                line = next(self.reader)
+            except StopIteration:
+                return None
+            if not self._is_blank_line(line):
+                break
 
         m = CSVMessage(self.message_type, self.fmt, line)
 

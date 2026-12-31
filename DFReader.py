@@ -206,11 +206,14 @@ def null_term(string):
 
 class DFMessage(object):
     def __init__(self, fmt, elements, apply_multiplier, parent):
-        self.fmt = fmt
-        self._elements = elements
-        self._apply_multiplier = apply_multiplier
-        self._fieldnames = fmt.columns
-        self._parent = parent
+        # none of these are message fields, so bypass our __setattr__;
+        # this is run for every message in the log
+        setter = object.__setattr__
+        setter(self, 'fmt', fmt)
+        setter(self, '_elements', elements)
+        setter(self, '_apply_multiplier', apply_multiplier)
+        setter(self, '_fieldnames', fmt.columns)
+        setter(self, '_parent', parent)
 
     def to_dict(self):
         d = {'mavpackettype': self.fmt.name}
@@ -223,35 +226,41 @@ class DFMessage(object):
     def __getattr__(self, field):
         '''override field getter'''
         try:
-            i = self.fmt.colhash[field]
+            fmt = self.fmt
+            i = fmt.colhash[field]
         except Exception:
             raise AttributeError(field)
-        if self.fmt.msg_fmts[i] == 'Z' and self.fmt.name == 'FILE':
+        v = self._elements[i]
+        msg_type = fmt.msg_types[i]
+        mult = fmt.msg_mults[i]
+        if mult is None and type(v) is msg_type and msg_type is not str:
+            # already the right type with nothing to scale, which is
+            # the case for most fields in a binary log
+            return v
+        if fmt.msg_fmts[i] == 'Z' and fmt.name == 'FILE':
             # special case for FILE contents as bytes
-            return self._elements[i]
-        if isinstance(self._elements[i], bytes):
+            return v
+        if isinstance(v, bytes):
             try:
-                v = self._elements[i].decode("utf-8")
+                v = v.decode("utf-8")
             except UnicodeDecodeError:
                 # try western europe
-                v = self._elements[i].decode("ISO-8859-1")
-        else:
-            v = self._elements[i]
-        if self.fmt.format[i] == 'a':
+                v = v.decode("ISO-8859-1")
+        if fmt.format[i] == 'a':
             pass
-        elif self.fmt.format[i] != 'M' or self._apply_multiplier:
-            v = self.fmt.msg_types[i](v)
-        if self.fmt.msg_types[i] == str:
+        elif fmt.format[i] != 'M' or self._apply_multiplier:
+            v = msg_type(v)
+        if msg_type == str:
             v = null_term(v)
-        if self.fmt.msg_mults[i] is not None and self._apply_multiplier:
+        if mult is not None and self._apply_multiplier:
             # For reasons relating to floating point accuracy, you get a more
             # accurate result by dividing by 1e2 or 1e7 than multiplying by
             # 1e-2 or 1e-7
-            if self.fmt.msg_mults[i] > 0.0 and self.fmt.msg_mults[i] < 1.0:
-                divisor = 1/self.fmt.msg_mults[i]
+            if mult > 0.0 and mult < 1.0:
+                divisor = 1/mult
                 v /= divisor
             else:
-                v *= self.fmt.msg_mults[i]
+                v *= mult
         return v
 
     def __setattr__(self, field, value):
@@ -1702,10 +1711,20 @@ class DFReader_text(DFReader):
         ofs = self.offset
         pct = 0
 
-        while ofs+16 < self.data_len:
+        # hide an unterminated last line until everything before it is indexed
+        data_len = self.data_len
+        last_line = max(ofs, self.data_map.rfind(b"\n") + 1)
+        self.data_len = last_line
+
+        while ofs+16 < data_len or (last_line < data_len and ofs < data_len):
+            if ofs >= last_line:
+                if not self._last_line_ok(ofs):
+                    # the log was cut off part way through this line, ignore it
+                    break
+                self.data_len = data_len
             mtype = self.data_map[ofs:ofs+4]
-            # convert to string and cut if there is a ','
-            mtype = mtype.decode().split(',')[0]
+            # cut if there is a ',' and convert to string
+            mtype = mtype.split(b',')[0].decode()
             if not mtype in self.offsets:
                 self.counts[mtype] = 0
                 self.offsets[mtype] = []
@@ -1727,7 +1746,7 @@ class DFReader_text(DFReader):
             if ofs == -1:
                 break
             ofs += 1
-            new_pct = (100 * ofs) // self.data_len
+            new_pct = (100 * ofs) // data_len
             if progress_callback is not None and new_pct != pct:
                 progress_callback(new_pct)
                 pct = new_pct
@@ -1735,6 +1754,30 @@ class DFReader_text(DFReader):
         for mtype in self.counts.keys():
             self._count += self.counts[mtype]
         self.offset = 0
+
+    def _last_line_ok(self, ofs):
+        '''return True if the unterminated line at ofs is a complete message.
+        This must not change any state'''
+        try:
+            elements = self.data_map[ofs:].rstrip().decode('utf-8').split(self.delimiter)
+            fmt = self.formats[elements.pop(0)]
+            if len(elements) < len(fmt.format):
+                return False
+            # fields are converted when read, so read them all
+            m = DFMessage(fmt, elements, False, self).to_dict()
+            if fmt.name == 'FMT':
+                columns = ",".join(elements[4:]).split(",")
+                old = self.formats.get(m['Name'])
+                if old is not None and columns != old.columns:
+                    # would change how earlier messages are read
+                    return False
+                return len(columns) == len(m['Format'])
+            if fmt.name == 'FMTU':
+                return len(m['UnitIds']) == len(m['MultIds'])
+        except (LookupError, ValueError):
+            # unknown type, or a field cut part way through
+            return False
+        return True
 
     def skip_to_type(self, type, strict=False):
         '''skip fwd to next msg matching given type set'''
@@ -1773,7 +1816,8 @@ class DFReader_text(DFReader):
             if endline == -1:
                 endline = self.data_len
                 if endline < self.offset:
-                    break
+                    # end of log
+                    return None
             s = self.data_map[self.offset:endline].rstrip()
             s = s.decode('utf-8')
             elements = s.split(self.delimiter)
@@ -1782,15 +1826,12 @@ class DFReader_text(DFReader):
                 # this_line is good
                 break
 
-        if self.offset > self.data_len:
-            return None
-
         # cope with empty structures
         if len(elements) == 5 and elements[-1] == ',':
             elements[-1] = ''
             elements.append('')
 
-        self.percent = 100.0 * (self.offset / float(self.data_len))
+        self.percent = min(100.0, 100.0 * (self.offset / float(self.data_len)))
 
         msg_type = elements[0]
 
@@ -1863,7 +1904,8 @@ class DFReader_text(DFReader):
         '''get the last timestamp in the log'''
         highest_offset = 0
         for mtype in self.counts.keys():
-            if len(self.offsets[mtype]) == 0:
+            if len(self.offsets[mtype]) == 0 or mtype[:1].isspace():
+                # no messages, or a blank line
                 continue
             ofs = self.offsets[mtype][-1]
             if ofs > highest_offset:

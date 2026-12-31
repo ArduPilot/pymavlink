@@ -14,18 +14,6 @@ from pymavlink import mavutil, mavwp
 
 parms = {}
 
-# commands whose x/y are scaled by 1e7 in a MISSION_ITEM_INT although the
-# MAVLink XML does not mark them hasLocation: ArduPilot stores
-# NAV_CONTINUE_AND_CHANGE_ALT, NAV_GUIDED_ENABLE and DO_GO_AROUND as a
-# Location (AP_Mission::stored_in_location), and common.xml says
-# DO_SET_ACTUATOR carries actuator 5/6 scaled by 1e7
-SCALED_COMMANDS_WITHOUT_HASLOCATION = (
-    mavutil.mavlink.MAV_CMD_NAV_CONTINUE_AND_CHANGE_ALT,
-    mavutil.mavlink.MAV_CMD_NAV_GUIDED_ENABLE,
-    mavutil.mavlink.MAV_CMD_DO_GO_AROUND,
-    187,  # MAV_CMD_DO_SET_ACTUATOR, not in older definitions
-)
-
 def mavmission(logfile):
     '''extract mavlink mission'''
     mlog = mavutil.mavlink_connection(filename)
@@ -54,10 +42,13 @@ def mavmission(logfile):
                                                              m.Lat, m.Lng, m.Alt)
 
         if m.get_type() == 'MISSION_ITEM_INT':
-            # x/y are scaled by 1e7 for a location and for the commands
-            # listed above; other commands carry plain values in x and y
+            # x/y are scaled by 1e7 for a location, including the commands
+            # ArduPilot stores as one without hasLocation, and for
+            # DO_SET_ACTUATOR's actuator 5/6; other commands carry plain
+            # values in x and y
             if (wp.is_location_command(m.command) or
-                    m.command in SCALED_COMMANDS_WITHOUT_HASLOCATION):
+                    m.command in mavwp.LOCATION_COMMANDS_WITHOUT_HASLOCATION or
+                    m.command == mavwp.MAV_CMD_DO_SET_ACTUATOR):
                 scale = 1.0e-7
             else:
                 scale = 1

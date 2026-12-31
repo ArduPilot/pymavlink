@@ -1,8 +1,20 @@
 '''
 module for loading/saving sets of mavlink parameters
+
+Released under GNU GPL version 3 or later
 '''
 import fnmatch, math, time, struct
 from pymavlink import mavutil
+
+def parse_param_value(value):
+    '''parse a parameter value, accepting decimal and signed hex forms'''
+    if isinstance(value, str):
+        text = value.strip()
+        lowered = text.lower()
+        if lowered.startswith(('0x', '-0x', '+0x')):
+            return int(text, 16)
+        return float(text)
+    return float(value)
 
 class MAVParmDict(dict):
     def __init__(self, *args):
@@ -47,10 +59,7 @@ class MAVParmDict(dict):
                 return False
             numeric_value, = struct.unpack(">f", vstr)
         else:
-            if isinstance(value, str) and value.lower().startswith('0x'):
-                numeric_value = int(value[2:], 16)
-            else:
-                numeric_value = float(value)
+            numeric_value = parse_param_value(value)
 
         while retries > 0 and not got_ack:
             retries -= 1
@@ -73,7 +82,7 @@ class MAVParmDict(dict):
 
     def save(self, filename, wildcard='*', verbose=False):
         '''save parameters to a file'''
-        f = open(filename, mode='w')
+        f = open(filename, mode='w', encoding='utf-8')
         k = list(self.keys())
         k.sort()
         count = 0
@@ -93,13 +102,14 @@ class MAVParmDict(dict):
     def load(self, filename, wildcard='*', mav=None, check=True, use_excludes=True):
         '''load parameters from a file'''
         try:
-            f = open(filename, mode='r')
+            f = open(filename, mode='r', encoding='utf-8')
         except Exception as e:
             print("Failed to open file '%s': %s" % (filename, str(e)))
             return False
         count = 0
         changed = 0
-        for line in f:
+        # decode the whole file first, a wrong byte must not stop an upload partway
+        for line in f.readlines():
             # strip comments, which may be at the end of a line
             line = line.split('#')[0].strip()
             if not line:
@@ -107,23 +117,29 @@ class MAVParmDict(dict):
             line = line.replace(',',' ')
             a = line.split()
             if len(a) != 2:
-                print("Invalid line: %s" % line)
+                print("Invalid line: %a" % line)
                 continue
             # some parameters should not be loaded from files
-            if use_excludes and a[0] in self.exclude_load:
+            if use_excludes and a[0].upper() in [str(e).upper() for e in self.exclude_load]:
                 continue
             if not fnmatch.fnmatch(a[0].upper(), wildcard.upper()):
                 continue
             value = a[1].strip()
-            if isinstance(value, str) and value.lower().startswith('0x'):
-                numeric_value = int(value[2:], 16)
-            else:
-                numeric_value = float(value)
+            try:
+                numeric_value = parse_param_value(value)
+                if not math.isfinite(numeric_value):
+                    raise ValueError("non-finite parameter value")
+                # parameters are sent as float32; reject values that
+                # would overflow that encoding partway through an upload
+                struct.pack('>f', float(numeric_value))
+            except (ValueError, OverflowError):
+                print("Invalid line: %a" % line)
+                continue
 
             if mav is not None:
                 if check:
                     if a[0] not in list(self.keys()):
-                        print("Unknown parameter %s" % a[0])
+                        print("Unknown parameter %a" % a[0])
                         continue
                     old_value = self.__getitem__(a[0])
                     if math.fabs(old_value - numeric_value) <= self.mindelta:

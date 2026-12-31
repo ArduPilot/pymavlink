@@ -87,6 +87,19 @@ class fgFDMTest(unittest.TestCase):
         assert fdm.get('latitude', units='degrees') == 67.4
         assert round(fdm.get('vcas', units='knots'), 2) == 85.53
 
+    def test_seconds_conversion(self):
+        """Test converting seconds to minutes/hours and back"""
+        fdm = fgFDM()
+
+        fdm.set('cur_time', 3600)
+        assert fdm.get('cur_time', units='minutes') == 60
+        assert fdm.get('cur_time', units='hours') == 1
+
+        fdm.set('warp', 60, units='minutes')
+        assert fdm.get('warp') == 3600
+        fdm.set('warp', 1, units='hours')
+        assert fdm.get('warp') == 3600
+
     def test_packparse(self):
         """Test the packing and parsing of an fgFDM packet"""
         fdm = fgFDM()     

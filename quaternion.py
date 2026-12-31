@@ -480,17 +480,17 @@ class Quaternion(QuaternionBase):
             3 element list [roll, pitch, yaw],
             4 element list [w, x, y ,z], DCM (3x3 array or Matrix3)
         """
-        if isinstance(attitude, Quaternion):
+        if isinstance(attitude, QuaternionBase):
             self.q = attitude.q
-        if isinstance(attitude, Matrix3):
+        elif isinstance(attitude, Matrix3):
             self.dcm = attitude
-        elif np.array(attitude).shape == (3, 3):
-            # convert dcm array to Matrix3
-            self.dcm = self._dcm_array_to_matrix3(attitude)
         elif isinstance(attitude, Vector3):
             # provided euler angles
             euler = [attitude.x, attitude.y, attitude.z]
             super(Quaternion, self).__init__(euler)
+        elif np.asarray(attitude).shape == (3, 3):
+            # convert dcm array to Matrix3
+            self.dcm = self._dcm_array_to_matrix3(attitude)
         else:
             super(Quaternion, self).__init__(attitude)
 
@@ -554,6 +554,7 @@ class Quaternion(QuaternionBase):
         :param dcm: 3x3 dcm array
         :returns: Matrix3
         """
+        dcm = np.asarray(dcm)
         assert(dcm.shape == (3, 3))
         a = Vector3(dcm[0][0], dcm[0][1], dcm[0][2])
         b = Vector3(dcm[1][0], dcm[1][1], dcm[1][2])

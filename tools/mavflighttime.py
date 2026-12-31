@@ -20,8 +20,8 @@ from pymavlink.mavextra import distance_two
 
 def flight_time(logfile):
     '''work out flight time for a log file'''
-    print("Processing log %s" % filename)
-    mlog = mavutil.mavlink_connection(filename)
+    print("Processing log %s" % logfile)
+    mlog = mavutil.mavlink_connection(logfile)
 
     in_air = False
     start_time = 0.0
