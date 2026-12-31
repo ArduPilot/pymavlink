@@ -392,6 +392,37 @@ class MAVWPTest(unittest.TestCase):
                          [[1, 0], [1.2345, -2.0], [None, None], [7, 8],
                           [0.5, -0.25], [39.0, 104.0]])
 
+    def test_save_mission_item_int_scaling(self):
+        '''MISSION_ITEM_INT x/y are saved in a QGC WPL file as they are
+        in a plan: positions in degrees or metres, DO_SET_ACTUATOR's
+        actuator 5/6 unscaled, other commands' values unchanged, and
+        INT32_MAX ("not set") as NaN'''
+        WP = mavutil.mavlink.MAV_CMD_NAV_WAYPOINT
+        loader = self.make_mission([(WP, -35.0, 149.0), (WP, -35.1, 149.2)])
+        def add(frame, command, x, y):
+            loader.add(mavutil.mavlink.MAVLink_mission_item_int_message(
+                1, 1, loader.count(), frame, command,
+                0, 1, 0, 0, 0, 0, x, y, 10))
+        add(mavutil.mavlink.MAV_FRAME_GLOBAL,
+            mavutil.mavlink.MAV_CMD_DO_DIGICAM_CONTROL, 1, 0)
+        add(mavutil.mavlink.MAV_FRAME_LOCAL_NED, WP, 12345, -20000)
+        add(mavutil.mavlink.MAV_FRAME_GLOBAL_RELATIVE_ALT, WP,
+            mavwp.INT32_MAX, mavwp.INT32_MAX)
+        # MAV_CMD_DO_SET_ACTUATOR, not in older definitions
+        add(mavutil.mavlink.MAV_FRAME_MISSION, 187, 5000000, -2500000)
+        with tempfile.TemporaryDirectory() as directory:
+            filename = os.path.join(directory, "saved.waypoints")
+            loader.save(filename)
+            with open(filename) as f:
+                rows = [line.split('\t') for line in f.read().splitlines()[1:]]
+        self.assertEqual([row[8:10] for row in rows],
+                         [['-35.000000', '149.000000'],
+                          ['-35.100000', '149.200000'],
+                          ['1.000000', '0.000000'],
+                          ['1.234500', '-2.000000'],
+                          ['NaN', 'NaN'],
+                          ['0.500000', '-0.250000']])
+
     def test_import_with_minimal_dialect(self):
         '''mavwp imports when the active dialect doesn't define the
         commands it scales'''
@@ -647,6 +678,28 @@ class RallyTest(unittest.TestCase):
         self.assertEqual(loader.count(), 1)
         self.assertEqual(loader.wp(0).z, 100)
 
+    def test_rally_save(self):
+        '''rally points loaded from an old RALLY style file are saved
+        in degrees, and load back unchanged'''
+        loader = mavwp.MissionItemProtocol_Rally()
+        with tempfile.TemporaryDirectory() as tmpdir:
+            rally_filepath = os.path.join(tmpdir, "rally.txt")
+            with open(rally_filepath, "w") as f:
+                f.write("RALLY -35.3632621\t149.1652374\t100\t40\t0\t0\n")
+            loader.load(rally_filepath)
+            saved_filepath = os.path.join(tmpdir, "rally-saved.txt")
+            loader.save(saved_filepath)
+            with open(saved_filepath) as f:
+                row = f.read().splitlines()[1].split('\t')
+            self.assertEqual(row[8:11], ['-35.363262', '149.165237', '100.000000'])
+            reloaded = mavwp.MissionItemProtocol_Rally()
+            reloaded.load(saved_filepath)
+        self.assertEqual(reloaded.count(), 1)
+        self.assertEqual(reloaded.wp(0).command, mavutil.mavlink.MAV_CMD_NAV_RALLY_POINT)
+        self.assertAlmostEqual(reloaded.wp(0).x, -35.3632621, places=6)
+        self.assertAlmostEqual(reloaded.wp(0).y, 149.1652374, places=6)
+        self.assertEqual(reloaded.wp(0).z, 100)
+
     def test_rally_load_plan(self):
         '''test loading rally points from a QGroundControl .plan file'''
         loader = mavwp.MissionItemProtocol_Rally()
@@ -762,6 +815,26 @@ class FenceTest(unittest.TestCase):
         self.assertEqual(loader.count(), 5)
         self.assertEqual(loader.wp(0).command, mavutil.mavlink.MAV_CMD_NAV_FENCE_RETURN_POINT)
         self.assertEqual(loader.wp(3).command, mavutil.mavlink.MAV_CMD_NAV_FENCE_POLYGON_VERTEX_INCLUSION)
+
+    def test_fence_save(self):
+        '''fence points loaded from an old lat/lng-pair style file are
+        saved in degrees, and load back unchanged'''
+        fence_filepath = importlib_files(__spec__.parent).joinpath("fence.txt")
+        with open(fence_filepath) as f:
+            points = [tuple(float(v) for v in line.split()) for line in f]
+        loader = mavwp.MissionItemProtocol_Fence()
+        loader.load(fence_filepath)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            saved_filepath = os.path.join(tmpdir, "fence-saved.txt")
+            loader.save(saved_filepath)
+            reloaded = mavwp.MissionItemProtocol_Fence()
+            reloaded.load(saved_filepath)
+        # the file's closing point is not stored
+        self.assertEqual(reloaded.count(), len(points) - 1)
+        for i in range(reloaded.count()):
+            self.assertEqual(reloaded.wp(i).command, loader.wp(i).command)
+            self.assertAlmostEqual(reloaded.wp(i).x, points[i][0], places=6)
+            self.assertAlmostEqual(reloaded.wp(i).y, points[i][1], places=6)
 
     def test_fence_load_plan(self):
         '''test loading the geofence from a QGroundControl .plan file'''
