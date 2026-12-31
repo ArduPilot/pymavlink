@@ -11,5 +11,10 @@ for flags=0,7 do
     if storage == 264 then assert(mav.decode(data, {[0]='HEARTBEAT'})) end
     local bad = data:sub(1,4)..string.char(flags | 128)..data:sub(6)
     assert(mav.decode(bad, {[0]='HEARTBEAT'}, true) == nil)
+    -- a wrong checksum is only accepted if the caller says the CRC was verified
+    local bad_crc = string.char(data:byte(1) ~ 0xFF)..data:sub(2)
+    assert(mav.decode(bad_crc, {[0]='HEARTBEAT'}, true) == nil)
+    assert(mav.decode(bad_crc, {[0]='HEARTBEAT'}, true, false) == nil)
+    assert(mav.decode(bad_crc, {[0]='HEARTBEAT'}, true, true).base_mode == 81)
   end
 end
