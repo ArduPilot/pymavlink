@@ -127,5 +127,59 @@ class TestMulticast(unittest.TestCase):
             b.close()
 
 
+class TestSetMode(unittest.TestCase):
+    '''set_mode() must pick the PX4 or ArduPilot path from the vehicle's
+    autopilot, not from the last HEARTBEAT any component sent'''
+
+    def setUp(self):
+        self.mav = mavutil.mavfile(None, 'test', input=False)
+        self.sent = []
+        self.mav.write = self.sent.append
+
+    def receive(self, src_component, message):
+        '''deliver message to the port as if it came from (1, src_component)'''
+        sender = mavutil.mavlink.MAVLink(None, srcSystem=1, srcComponent=src_component)
+        buf = message.pack(sender)
+        parser = mavutil.mavlink.MAVLink(None)
+        self.mav.post_message(parser.parse_buffer(buf)[0])
+
+    def heartbeat(self, src_component, mav_type, autopilot):
+        self.receive(src_component, mavutil.mavlink.MAVLink_heartbeat_message(
+            mav_type, autopilot, 0, 0, mavutil.mavlink.MAV_STATE_ACTIVE, 3))
+
+    def sent_command(self):
+        self.assertEqual(len(self.sent), 1)
+        parser = mavutil.mavlink.MAVLink(None)
+        msg = parser.parse_buffer(self.sent[0])[0]
+        self.assertEqual(msg.get_type(), 'COMMAND_LONG')
+        self.assertEqual(msg.command, mavutil.mavlink.MAV_CMD_DO_SET_MODE)
+        return msg.param1, msg.param2, msg.param3
+
+    def test_px4_with_companion_heartbeat(self):
+        self.heartbeat(1, mavutil.mavlink.MAV_TYPE_QUADROTOR,
+                       mavutil.mavlink.MAV_AUTOPILOT_PX4)
+        self.heartbeat(191, mavutil.mavlink.MAV_TYPE_ONBOARD_CONTROLLER,
+                       mavutil.mavlink.MAV_AUTOPILOT_INVALID)
+        self.mav.set_mode('POSCTL')
+        self.assertEqual(self.sent_command(), mavutil.px4_map['POSCTL'])
+
+    def test_px4_high_latency2(self):
+        self.receive(1, mavutil.mavlink.MAVLink_high_latency2_message(
+            0, mavutil.mavlink.MAV_TYPE_QUADROTOR, mavutil.mavlink.MAV_AUTOPILOT_PX4,
+            *[0] * 24))
+        self.mav.set_mode('POSCTL')
+        self.assertEqual(self.sent_command(), mavutil.px4_map['POSCTL'])
+
+    def test_ardupilot_with_companion_heartbeat(self):
+        self.heartbeat(1, mavutil.mavlink.MAV_TYPE_QUADROTOR,
+                       mavutil.mavlink.MAV_AUTOPILOT_ARDUPILOTMEGA)
+        self.heartbeat(191, mavutil.mavlink.MAV_TYPE_ONBOARD_CONTROLLER,
+                       mavutil.mavlink.MAV_AUTOPILOT_INVALID)
+        self.mav.set_mode('LOITER')
+        self.assertEqual(self.sent_command(), (
+            mavutil.mavlink.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED,
+            mavutil.mode_mapping_byname(mavutil.mavlink.MAV_TYPE_QUADROTOR)['LOITER'], 0))
+
+
 if __name__ == '__main__':
     unittest.main()

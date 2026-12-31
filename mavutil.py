@@ -682,7 +682,7 @@ class mavfile:
 
     def set_mode(self, mode, custom_mode = 0, custom_sub_mode = 0):
         '''set arbitrary flight mode'''
-        mav_autopilot = self.field('HEARTBEAT', 'autopilot', None)
+        mav_autopilot = self.sysid_state[self.sysid].mav_autopilot
         if mav_autopilot == mavlink.MAV_AUTOPILOT_PX4:
             self.set_mode_px4(mode, custom_mode, custom_sub_mode)
         else:
