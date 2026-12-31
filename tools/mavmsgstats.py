@@ -45,8 +45,6 @@ def show_stats(logfile):
             if m is None:
                 break
             t = m.get_type()
-            # MAVLink2 trims trailing zeros, so messages of the same
-            # type can have different lengths
             sizes[t] = sizes.get(t, 0) + m._header.mlen
         names = sizes.keys()
         for (name, size) in sizes.items():
