@@ -1,0 +1,87 @@
+<?xml version="1.0"?>
+<!-- A dialect for test/marks_test.cpp: messages, enums and entries that are marked
+     deprecated, superseded and work in progress. -->
+<mavlink>
+  <version>3</version>
+  <dialect>0</dialect>
+  <enums>
+    <enum name="OLD_MODE">
+      <deprecated since="2015-12" replaced_by="NEW_MODE">Kept for old ground stations.</deprecated>
+      <description>An enum that is deprecated as a whole.</description>
+      <entry value="0" name="OLD_MODE_OFF">
+        <description>Off.</description>
+      </entry>
+      <entry value="1" name="OLD_MODE_ON">
+        <description>On.</description>
+      </entry>
+    </enum>
+    <enum name="NEW_MODE" bitmask="true">
+      <description>An enum with marked entries.</description>
+      <entry value="1" name="NEW_MODE_PLAIN">
+        <description>Not marked.</description>
+      </entry>
+      <entry value="2" name="NEW_MODE_OLD">
+        <deprecated since="2021-06" replaced_by="NEW_MODE_PLAIN"/>
+        <description>Deprecated.</description>
+      </entry>
+      <entry value="4" name="NEW_MODE_BETTER_ELSEWHERE">
+        <superseded since="2022-03" replaced_by=""/>
+        <description>Superseded, and the definitions do not say by what.</description>
+      </entry>
+      <entry value="8" name="NEW_MODE_DRAFT">
+        <wip/>
+        <description>Work in progress.</description>
+      </entry>
+    </enum>
+    <enum name="DRAFT_MODE">
+      <wip/>
+      <description>An enum that is work in progress.</description>
+      <entry value="0" name="DRAFT_MODE_A">
+        <description>A.</description>
+      </entry>
+    </enum>
+    <enum name="WORDY_MODE">
+      <deprecated since="2023-01" replaced_by="ääääääääääääääääääääääääääääääääääääääää">Marked with more text than the library keeps.</deprecated>
+      <description>An enum that names more as its replacement than the library keeps, in letters of two bytes each.</description>
+      <entry value="0" name="WORDY_MODE_A">
+        <description>A.</description>
+      </entry>
+    </enum>
+    <enum name="LONE_NAME">
+      <description>An enum with entries that have no more words than its own name.</description>
+      <entry value="0" name="LONE_NAME">
+        <description>Named like its enum.</description>
+      </entry>
+      <entry value="1" name="LONE">
+        <description>Named like the first word of its enum.</description>
+      </entry>
+      <entry value="2" name="LONE_NAME_TWO">
+        <description>Named as usual.</description>
+      </entry>
+    </enum>
+  </enums>
+  <messages>
+    <message id="50001" name="OLD_THING">
+      <deprecated since="2020-06" replaced_by="NEW_THING">It had no room for "more".</deprecated>
+      <description>A deprecated message.</description>
+      <field type="uint8_t" name="mode" enum="OLD_MODE">A field of a deprecated enum.</field>
+      <field type="uint32_t" name="count">A number.</field>
+    </message>
+    <message id="50002" name="NEW_THING">
+      <description>A message that is not marked, though it has a field of a deprecated enum.</description>
+      <field type="uint8_t" name="mode" enum="NEW_MODE">A field.</field>
+      <field type="uint8_t" name="old_mode" enum="OLD_MODE">A field of a deprecated enum.</field>
+      <field type="uint32_t" name="count">A number.</field>
+    </message>
+    <message id="50003" name="FORMER_THING">
+      <superseded since="2022-01" replaced_by="NEW_THING"/>
+      <description>A superseded message.</description>
+      <field type="uint32_t" name="count">A number.</field>
+    </message>
+    <message id="50004" name="DRAFT_THING">
+      <wip/>
+      <description>A message that is work in progress.</description>
+      <field type="uint8_t" name="mode" enum="DRAFT_MODE">A field.</field>
+    </message>
+  </messages>
+</mavlink>
