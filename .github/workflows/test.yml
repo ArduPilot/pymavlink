@@ -32,7 +32,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '16'
+          node-version: '20'
 
       - name: Lint with flake8
         run: |
@@ -81,8 +81,8 @@ jobs:
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
-      matrix:  # Node.js 18 for Debian 12.
-        node-version: [latest, lts/*, lts/-1, lts/-2, 18]
+      matrix:  # Current maintained Node.js releases.
+        node-version: [latest, lts/*, lts/-1, lts/-2]
     steps:
       - uses: actions/checkout@v6
         with:
