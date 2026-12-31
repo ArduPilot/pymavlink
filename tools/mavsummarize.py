@@ -31,7 +31,7 @@ class Totals(object):
         print("===============================")
         print("Num Flights : %u" % self.flights)
         print("Total distance : {:0.2f}m".format(self.distance))
-        print("Total time (mm:ss): {:3.0f}:{:02.0f}".format(self.time / 60, self.time % 60))
+        print("Total time (mm:ss): {:3d}:{:02d}".format(int(self.time) // 60, int(self.time) % 60))
 
 
 totals = Totals()
@@ -143,11 +143,11 @@ def PrintSummary(logfile):
 
     # Print out the rest of the results.
     total_time = timestamp - start_time
-    print("Total time (mm:ss): {:3.0f}:{:02.0f}".format(total_time / 60, total_time % 60))
+    print("Total time (mm:ss): {:3d}:{:02d}".format(int(total_time) // 60, int(total_time) % 60))
     # The autonomous time should be good, as a steady HEARTBEAT is required for MAVLink operation
     print("Autonomous sections: {}".format(autonomous_sections))
     if autonomous_sections > 0:
-        print("Autonomous time (mm:ss): {:3.0f}:{:02.0f}".format(auto_time / 60, auto_time % 60))
+        print("Autonomous time (mm:ss): {:3d}:{:02d}".format(int(auto_time) // 60, int(auto_time) % 60))
 
     totals.time += total_time
     totals.distance += total_dist
