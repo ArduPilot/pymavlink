@@ -9,6 +9,7 @@ Partly based on SDLog2Parser by Anton Babushkin
 '''
 
 import array
+import bisect
 import math
 import sys
 import os
@@ -1472,7 +1473,11 @@ class DFReader_binary(DFReader):
     def skip_to_type(self, type, strict=False):
         '''skip fwd to next msg matching given type set'''
 
-        if self.type_nums is None:
+        if self.type_nums is None or self.skip_types != (type, strict):
+            # start at the first message, or carry on from the current
+            # position if the types have changed since the last call
+            start = 0 if self.type_nums is None else self.offset
+            self.skip_types = (set(type), strict)
             # always add some key msg types so we can track flightmode, params etc
             if not strict:
                 type = type.copy()
@@ -1482,8 +1487,9 @@ class DFReader_binary(DFReader):
             for t in type:
                 if not t in self.name_to_id:
                     continue
-                self.type_nums.append(self.name_to_id[t])
-                self.indexes.append(0)
+                mtype = self.name_to_id[t]
+                self.type_nums.append(mtype)
+                self.indexes.append(bisect.bisect_left(self.offsets[mtype], start))
         smallest_index = -1
         smallest_offset = self.data_len
         for i in range(len(self.type_nums)):
@@ -1782,7 +1788,11 @@ class DFReader_text(DFReader):
     def skip_to_type(self, type, strict=False):
         '''skip fwd to next msg matching given type set'''
 
-        if self.type_list is None:
+        if self.type_list is None or self.skip_types != (type, strict):
+            # start at the first message, or carry on from the current
+            # position if the types have changed since the last call
+            start = 0 if self.type_list is None else self.offset
+            self.skip_types = (set(type), strict)
             # always add some key msg types so we can track flightmode, params etc
             self.type_list = type.copy()
             if not strict:
@@ -1791,7 +1801,7 @@ class DFReader_text(DFReader):
             self.indexes = []
             self.type_nums = []
             for t in self.type_list:
-                self.indexes.append(0)
+                self.indexes.append(bisect.bisect_left(self.offsets.get(t, []), start))
         smallest_index = -1
         smallest_offset = self.data_len
         for i in range(len(self.type_list)):
