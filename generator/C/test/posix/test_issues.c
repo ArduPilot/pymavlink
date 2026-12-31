@@ -59,11 +59,97 @@ static void test_issue_1019(void)
     }
 }
 
+/*
+  mavlink_msg_to_send_buffer() must reproduce a received frame as it arrived.
+
+  A MAVLink 2 frame may carry payload bytes the sender did not trim; the frame
+  checksum covers every payload byte on the wire. mavlink_msg_to_send_buffer()
+  used to trim the payload again and rewrite the length byte while keeping the
+  received checksum, so relaying such a frame produced a packet that the next
+  hop rejected as a bad CRC.
+ */
+static void test_relay_untrimmed_payload(void)
+{
+    /* HEARTBEAT (msgid 0, 9 byte payload) whose trailing payload bytes are
+       zero, as sent by a peer that does not trim */
+    static const uint8_t payload[9] = { 6, 0, 0, 0, 0, 0, 0, 0, 0 };
+    uint8_t frame[MAVLINK_MAX_PACKET_LEN];
+    uint8_t out[MAVLINK_MAX_PACKET_LEN];
+    uint16_t frame_len = 0, out_len;
+    const mavlink_msg_entry_t *entry = mavlink_get_msg_entry(MAVLINK_MSG_ID_HEARTBEAT);
+    mavlink_message_t msg, rmsg;
+    mavlink_status_t status, rstatus;
+    uint16_t checksum;
+    uint8_t res;
+
+    printf("Testing relay of an untrimmed frame\n");
+
+    if (entry == NULL) {
+        printf("Relay: HEARTBEAT missing from the message table\n");
+        exit(1);
+    }
+
+    frame[frame_len++] = MAVLINK_STX;
+    frame[frame_len++] = sizeof(payload);
+    frame[frame_len++] = 0;      /* incompat_flags */
+    frame[frame_len++] = 0;      /* compat_flags */
+    frame[frame_len++] = 7;      /* seq */
+    frame[frame_len++] = 1;      /* sysid */
+    frame[frame_len++] = 1;      /* compid */
+    frame[frame_len++] = MAVLINK_MSG_ID_HEARTBEAT & 0xFF;
+    frame[frame_len++] = (MAVLINK_MSG_ID_HEARTBEAT >> 8) & 0xFF;
+    frame[frame_len++] = (MAVLINK_MSG_ID_HEARTBEAT >> 16) & 0xFF;
+    memcpy(&frame[frame_len], payload, sizeof(payload));
+    frame_len += sizeof(payload);
+    checksum = crc_calculate(&frame[1], MAVLINK_NUM_HEADER_BYTES - 1);
+    crc_accumulate_buffer(&checksum, (const char *)payload, sizeof(payload));
+    crc_accumulate(entry->crc_extra, &checksum);
+    frame[frame_len++] = (uint8_t)(checksum & 0xFF);
+    frame[frame_len++] = (uint8_t)(checksum >> 8);
+
+    /* the frame we would relay has to be valid in the first place */
+    memset(&status, 0, sizeof(status));
+    memset(&msg, 0, sizeof(msg));
+    res = 0;
+    for (uint16_t i = 0; i < frame_len; i++) {
+        uint8_t r = mavlink_frame_char_buffer(&msg, &status, frame[i], &rmsg, &rstatus);
+        if (r != MAVLINK_FRAMING_INCOMPLETE) {
+            res = r;
+        }
+    }
+    if (res != MAVLINK_FRAMING_OK) {
+        printf("Relay: received frame did not parse (%u)\n", res);
+        exit(1);
+    }
+
+    /* relaying it must give the frame back byte for byte */
+    out_len = mavlink_msg_to_send_buffer(out, &rmsg);
+    if (out_len != frame_len || memcmp(out, frame, frame_len) != 0) {
+        printf("Relay: relayed frame is not the frame we received\n");
+        exit(1);
+    }
+
+    /* and the next hop must accept it */
+    memset(&status, 0, sizeof(status));
+    memset(&msg, 0, sizeof(msg));
+    res = 0;
+    for (uint16_t i = 0; i < out_len; i++) {
+        uint8_t r = mavlink_frame_char_buffer(&msg, &status, out[i], &rmsg, &rstatus);
+        if (r != MAVLINK_FRAMING_INCOMPLETE) {
+            res = r;
+        }
+    }
+    if (res != MAVLINK_FRAMING_OK) {
+        printf("Relay: relayed frame rejected by the next hop (%u)\n", res);
+        exit(1);
+    }
+}
+
 
 int main(int argc, const char *argv[])
 {
     test_issue_1019();
+    test_relay_untrimmed_payload();
 
     return 0;
 }
-
