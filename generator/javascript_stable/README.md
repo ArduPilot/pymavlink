@@ -16,7 +16,7 @@ This code generates ```npm``` modules that can be used with Node.js.  As with th
 
 Folders in the ```implementations/``` directory are ```npm``` modules, automatically generated from XML manifests that are in the [mavlink/mavlink](https://github.com/mavlink/mavlink) project.  If you wish to generate custom MAVLink packets, you would need to follow the directions there.
 
-You need to have Node.js and npm installed to build.  
+You need to have Node.js and npm installed to build. Running the Mocha tests needs Node.js 22.12 or later. Node 18 runtime-only integration can omit development dependencies; npm may still warn about the engines in the lockfile for omitted test tools.
 
 To build the Javascript implementations:
 

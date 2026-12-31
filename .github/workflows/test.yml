@@ -32,7 +32,7 @@ jobs:
 
       - uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '22'  # Minimum for the JavaScript test tools.
 
       - name: Lint with flake8
         run: |
@@ -81,8 +81,8 @@ jobs:
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
-      matrix:  # Current maintained Node.js releases.
-        node-version: [latest, lts/*, lts/-1, lts/-2]
+      matrix:  # Node.js 18 for Debian 12: runtime tests only, as Mocha 12 needs a newer Node.js.
+        node-version: [22, 24, 26, 18]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -101,11 +101,21 @@ jobs:
         run: |
           git clone https://github.com/ArduPilot/mavlink.git
           ln -s $PWD/mavlink/message_definitions ../
-      - run: cd "generator/javascript" && npm install
+      - name: Omit development dependencies on Node.js 18
+        if: matrix.node-version == 18
+        run: echo "npm_config_omit=dev" >> "$GITHUB_ENV"
+      - name: Install runtime dependencies (Node 18)
+        if: matrix.node-version == 18
+        # npm may warn about engines for omitted dev packages; none are installed.
+        run: cd "generator/javascript" && npm ci --omit=dev
+      - name: Install development dependencies
+        if: matrix.node-version != 18
+        run: cd "generator/javascript" && npm ci --engine-strict
       - name : Test mavlink
-        run: |
-          ./test_gen_js.sh
-          cd "generator/javascript" && npm test
+        run: ./test_gen_js.sh
+      - name: Run Mocha tests
+        if: matrix.node-version != 18
+        run: cd "generator/javascript" && npm test
 
   rust-tests:
     name: Rust bindings and C interoperability

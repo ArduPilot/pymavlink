@@ -6,11 +6,11 @@
   "dependencies": {
     "jspack": "file:local_modules/jspack",
     "long": "file:local_modules/long",
-    "mocha": "^12.0.3",
     "should": "^13.2.3",
     "underscore": "1.13.8"
   },
   "devDependencies": {
+    "mocha": "^12.0.3",
     "sinon": "^15.2.0"
   },
   "scripts": {
@@ -18,6 +18,9 @@
     "install": "cd .. && ./gen_js.sh",
     "XpretestX": "cd ../.. && ./test_gen_js.sh",
     "test": "cd test ; python3 make_tests.py > made_tests.js ; cd .. ; mocha test"
+  },
+  "engines": {
+    "node": ">=18"
   },
   "overrides": {
     "glob": "15.0.14",
