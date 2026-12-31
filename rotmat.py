@@ -49,10 +49,9 @@ class Vector3(object):
                                               self.z)
 
     def __eq__(self, v):
+        if not isinstance(v, Vector3):
+            return NotImplemented
         return self.x == v.x and self.y == v.y and self.z == v.z
-
-    def __ne__(self, v):
-        return not self == v
 
     def close(self, v, tol=1e-7):
         return abs(self.x - v.x) < tol and \
@@ -286,11 +285,10 @@ class Matrix3(object):
         return Matrix3(m.a - self.a, m.b - self.b, m.c - self.c)
 
     def __eq__(self, m):
+        if not isinstance(m, Matrix3):
+            return NotImplemented
         return self.a == m.a and self.b == m.b and self.c == m.c
 
-    def __ne__(self, m):
-        return not self == m
-        
     def __mul__(self, other):
         if isinstance(other, Vector3):
             v = other
