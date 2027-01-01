@@ -574,7 +574,7 @@ def distance_home(GPS_RAW):
 
 def sawtooth(ATTITUDE, amplitude=2.0, period=5.0):
     '''sawtooth pattern based on uptime'''
-    mins = (ATTITUDE.usec * 1.0e-6)/60
+    mins = (ATTITUDE.time_boot_ms * 1.0e-3)/60
     p = fmod(mins, period*2)
     if p < period:
         return amplitude * (p/period)
