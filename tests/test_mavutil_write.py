@@ -2,6 +2,8 @@
 import errno
 import socket
 import sys
+import threading
+import time
 import types
 from unittest.mock import Mock
 
@@ -113,3 +115,66 @@ def test_tcp_write_without_a_connection_is_recorded(tcp_link):
     assert tcp_link.write(b'abcd') == -1
     assert tcp_link.last_write_error.errno == errno.ENOTCONN
     tcp_link.port = Mock()
+
+
+def small_buffers(link_socket, peer):
+    link_socket.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 4096)
+    peer.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+    peer.settimeout(5)
+
+
+@pytest.fixture
+def tcp_pair():
+    server = socket.socket()
+    server.bind(('127.0.0.1', 0))
+    server.listen(1)
+    link = mavutil.mavlink_connection('tcp:127.0.0.1:%d' % server.getsockname()[1],
+                                      write_timeout=5)
+    peer = server.accept()[0]
+    small_buffers(link.port, peer)
+    yield link, peer
+    link.close()
+    peer.close()
+    server.close()
+
+
+def test_tcp_write_timeout_sends_the_whole_message(tcp_pair):
+    link, peer = tcp_pair
+    data = bytes(range(256)) * 256
+    received = bytearray()
+
+    def read_all():
+        while len(received) < len(data):
+            chunk = peer.recv(65536)
+            if not chunk:
+                return
+            received.extend(chunk)
+
+    reader = threading.Thread(target=read_all, daemon=True)
+    reader.start()
+    assert link.write(data) == len(data)
+    reader.join(10)
+    assert bytes(received) == data
+    assert link.write_errors == 0
+
+
+def test_tcp_write_timeout_limits_the_wait(tcp_pair):
+    link, peer = tcp_pair
+    link.write_timeout = 0.2
+    size = 16 * 1024 * 1024
+    start = time.monotonic()
+    assert link.write(b'x' * size) < size
+    assert 0.2 <= time.monotonic() - start < 5
+    assert link.write_errors == 1
+
+
+@pytest.mark.skipif(not hasattr(socket, 'AF_UNIX'), reason="needs Unix domain sockets")
+@pytest.mark.parametrize('prefix', ['uds:', 'unix:'])
+def test_unix_socket_takes_write_timeout(tmp_path, prefix):
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(str(tmp_path / 's'))
+    server.listen(1)
+    link = mavutil.mavlink_connection(prefix + str(tmp_path / 's'), write_timeout=0.5)
+    assert link.write_timeout == 0.5
+    link.close()
+    server.close()

@@ -1202,6 +1202,23 @@ class mavmcast(mavfile):
         return m
     
 
+def send_within(sock, buf, timeout):
+    '''send all of buf on a non-blocking socket, waiting up to timeout seconds
+    for room in its buffer.  Returns the number of bytes sent'''
+    view = memoryview(buf)
+    sent = 0
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            sent += sock.send(view[sent:])
+        except BlockingIOError:
+            pass
+        remaining = deadline - time.monotonic()
+        if sent == len(view) or remaining <= 0:
+            return sent
+        select.select([], [sock], [], remaining)
+
+
 class mavtcp(mavfile):
     '''a TCP mavlink socket'''
     def __init__(self,
@@ -1211,13 +1228,17 @@ class mavtcp(mavfile):
                  source_component=0,
                  retries=6,
                  reconnect_delay=1,
-                 use_native=default_native):
+                 use_native=default_native,
+                 write_timeout=None):
         a = device.split(':')
         if len(a) != 2:
             raise ValueError("TCP ports must be specified as host:port")
         self.destination_addr = (a[0], int(a[1]))
 
         self.autoreconnect = autoreconnect
+        # seconds write() may wait to send a whole message; None sends
+        # once and does not wait:
+        self.write_timeout = write_timeout
 
         self.retries = retries
         # seconds to wait between connection attempts.  A peer which is
@@ -1295,7 +1316,10 @@ class mavtcp(mavfile):
             self.record_write_error(OSError(errno.ENOTCONN, "not connected"))
             return -1
         try:
-            sent = self.port.send(buf)
+            if self.write_timeout is None:
+                sent = self.port.send(buf)
+            else:
+                sent = send_within(self.port, buf, self.write_timeout)
         except socket.error as e:
             self.record_write_error(e)
             if e.errno in [ errno.ECONNRESET, errno.EPIPE ]:
@@ -1322,11 +1346,13 @@ class mavuds(mavtcp):
                  source_system=255,
                  source_component=0,
                  retries=6,
-                 use_native=default_native):
+                 use_native=default_native,
+                 write_timeout=None):
         if not device:
             raise ValueError("Unix domain socket path must be specified")
         self.destination_addr = device
         self.autoreconnect = autoreconnect
+        self.write_timeout = write_timeout
         self.retries = retries
         self.do_connect()
 
@@ -2112,7 +2138,8 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
                       source_component=source_component,
                       retries=retries,
                       reconnect_delay=reconnect_delay,
-                      use_native=use_native)
+                      use_native=use_native,
+                      write_timeout=write_timeout)
     if device.startswith('tcpin:'):
         return mavtcpin(device[6:], source_system=source_system, source_component=source_component, retries=retries, use_native=use_native)
     if device.startswith('uds:'):
@@ -2121,14 +2148,16 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
                       source_system=source_system,
                       source_component=source_component,
                       retries=retries,
-                      use_native=use_native)
+                      use_native=use_native,
+                      write_timeout=write_timeout)
     if device.startswith('unix:'):
         return mavuds(device[5:],
                       autoreconnect=autoreconnect,
                       source_system=source_system,
                       source_component=source_component,
                       retries=retries,
-                      use_native=use_native)
+                      use_native=use_native,
+                      write_timeout=write_timeout)
     if device.startswith('udpin:'):
         return mavudp(device[6:], input=True, source_system=source_system, source_component=source_component, use_native=use_native, timeout=udp_timeout)
     if device.startswith('udpout:'):
