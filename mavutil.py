@@ -212,6 +212,10 @@ class mavfile:
         self.WIRE_PROTOCOL_VERSION = mavlink.WIRE_PROTOCOL_VERSION
         self.stop_on_EOF = False
         self.portdead = False
+        # writes which did not send the whole buffer, and the most recent
+        # reason.  Updated by serial, TCP and Unix domain socket links:
+        self.write_errors = 0
+        self.last_write_error = None
 
     @property
     def target_system(self):
@@ -334,6 +338,10 @@ class mavfile:
         '''default write method'''
         raise RuntimeError('no write() method supplied')
 
+    def record_write_error(self, error):
+        '''note a write which did not send the whole buffer'''
+        self.write_errors += 1
+        self.last_write_error = error
 
     def select(self, timeout):
         '''wait for up to timeout seconds for more data'''
@@ -955,8 +963,13 @@ class mavserial(mavfile):
 
     def write(self, buf):
         try:
-            return self.port.write(bytes(buf))
-        except Exception:
+            data = bytes(buf)
+            sent = self.port.write(data)
+            if sent is not None and sent < len(data):
+                self.record_write_error(OSError("short write: %u of %u bytes" % (sent, len(data))))
+            return sent
+        except Exception as e:
+            self.record_write_error(e)
             if not self.portdead:
                 print("Device %s is dead" % self.device)
             self.portdead = True
@@ -1271,13 +1284,18 @@ class mavtcp(mavfile):
             except socket.error as e:
                 pass
         if self.port is None:
-            return
+            self.record_write_error(OSError(errno.ENOTCONN, "not connected"))
+            return -1
         try:
-            self.port.send(buf)
+            sent = self.port.send(buf)
         except socket.error as e:
+            self.record_write_error(e)
             if e.errno in [ errno.ECONNRESET, errno.EPIPE ]:
                 self.handle_disconnect()
-            pass
+            return -1
+        if sent < len(buf):
+            self.record_write_error(OSError("short write: %u of %u bytes" % (sent, len(buf))))
+        return sent
 
     def reconnect(self):
         if self.autoreconnect:
