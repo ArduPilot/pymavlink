@@ -71,6 +71,24 @@ def test_serial_failed_write_keeps_the_error(serial_module):
     assert link.portdead
 
 
+@pytest.mark.parametrize('options, timeout', [({}, None), ({'write_timeout': 0.5}, 0.5)])
+def test_serial_write_timeout_reaches_the_port(serial_module, options, timeout):
+    link = mavutil.mavlink_connection('fake', **options)
+    assert link.port.kwargs['write_timeout'] == timeout
+    assert link.reset()
+    assert link.port.kwargs['write_timeout'] == timeout
+
+
+def test_serial_timed_out_write_leaves_the_port_open(serial_module):
+    link = mavutil.mavserial('fake', autoreconnect=True, write_timeout=0.5)
+    port = link.port
+    port.write = Mock(side_effect=serial_module.SerialTimeoutException("slow"))
+    assert link.write(b'abcd') == -1
+    assert link.write_errors == 1
+    assert not link.portdead
+    assert link.port is port
+
+
 @pytest.mark.parametrize('result, returned', [
     (1, 1),
     (BlockingIOError(errno.EAGAIN, "buffer full"), -1),

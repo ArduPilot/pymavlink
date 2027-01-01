@@ -904,7 +904,7 @@ class FakeSerial:
 
 class mavserial(mavfile):
     '''a serial mavlink port'''
-    def __init__(self, device, baud=115200, autoreconnect=False, source_system=255, source_component=0, use_native=default_native, force_connected=False):
+    def __init__(self, device, baud=115200, autoreconnect=False, source_system=255, source_component=0, use_native=default_native, force_connected=False, write_timeout=None):
         import serial
         if ',' in device and not os.path.exists(device):
             device, baud = device.split(',')
@@ -912,12 +912,15 @@ class mavserial(mavfile):
         self.device = device
         self.autoreconnect = autoreconnect
         self.force_connected = force_connected
+        # seconds write() may block for; None waits with no limit
+        self.write_timeout = write_timeout
         # we rather strangely set the baudrate initially to 1200, then change to the desired
         # baudrate. This works around a kernel bug on some Linux kernels where the baudrate
         # is not set correctly
         try:
             self.port = serial.Serial(self.device, 1200, timeout=0,
-                                      dsrdtr=False, rtscts=False, xonxoff=False)
+                                      dsrdtr=False, rtscts=False, xonxoff=False,
+                                      write_timeout=write_timeout)
         except serial.SerialException as e:
             if not force_connected:
                 raise e
@@ -962,6 +965,7 @@ class mavserial(mavfile):
         return ret
 
     def write(self, buf):
+        import serial
         try:
             data = bytes(buf)
             sent = self.port.write(data)
@@ -970,6 +974,9 @@ class mavserial(mavfile):
             return sent
         except Exception as e:
             self.record_write_error(e)
+            if self.write_timeout is not None and isinstance(e, serial.SerialTimeoutException):
+                # the port is still there, it just did not take the bytes in time
+                return -1
             if not self.portdead:
                 print("Device %s is dead" % self.device)
             self.portdead = True
@@ -982,7 +989,8 @@ class mavserial(mavfile):
         try:
             try:
                 newport = serial.Serial(self.device, self.baud, timeout=0,
-                                        dsrdtr=False, rtscts=False, xonxoff=False)
+                                        dsrdtr=False, rtscts=False, xonxoff=False,
+                                        write_timeout=self.write_timeout)
             except serial.SerialException as e:
                 if not self.force_connected:
                     raise e
@@ -2087,7 +2095,7 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
                        dialect=None, autoreconnect=False, zero_time_base=False,
                        retries=3, reconnect_delay=1, use_native=default_native,
                        force_connected=False, progress_callback=None,
-                       udp_timeout=0, **opts):
+                       udp_timeout=0, write_timeout=None, **opts):
     '''open a serial, UDP, TCP, Unix domain socket or file mavlink connection'''
     global mavfile_global
 
@@ -2193,7 +2201,8 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
                      source_component=source_component,
                      autoreconnect=autoreconnect,
                      use_native=use_native,
-                     force_connected=force_connected)
+                     force_connected=force_connected,
+                     write_timeout=write_timeout)
 
 class periodic_event:
     '''a class for fixed frequency events'''
