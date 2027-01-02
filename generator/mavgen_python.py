@@ -617,8 +617,8 @@ def generate_classes(outf, msgs, enums):
         init_fields = []
         for f in m.fields:
             if f.type == "char":
-                init_fields.append("self._%s_raw = %s" % (f.name, f.name))
-                init_fields.append('self.%s = %s.split(b"\\x00", 1)[0].decode("ascii", errors="replace")' % (f.name, f.name))
+                init_fields.append("self._%s_raw = %s.encode('ascii', errors='replace') if isinstance(%s, str) else %s" % (f.name, f.name, f.name, f.name))
+                init_fields.append('self.%s = self._%s_raw.split(b"\\x00", 1)[0].decode("ascii", errors="replace")' % (f.name, f.name))
             else:
                 init_fields.append("self.%s = %s" % (f.name, f.name))
 
@@ -772,8 +772,10 @@ def mavpytype(field):
 
     if field.array_length:
         if field.type == "char":
-            return "bytes"
+            return "Union[bytes, str]"
         return "Sequence[{}]".format(c_type_to_py[field.type])
+    if field.type == "char":
+        return "Union[bytes, str]"
     return c_type_to_py[field.type]
 
 
