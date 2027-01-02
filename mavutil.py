@@ -212,6 +212,10 @@ class mavfile:
         self.WIRE_PROTOCOL_VERSION = mavlink.WIRE_PROTOCOL_VERSION
         self.stop_on_EOF = False
         self.portdead = False
+        # writes which did not send the whole buffer, and the most recent
+        # reason.  Updated by serial, TCP and Unix domain socket links:
+        self.write_errors = 0
+        self.last_write_error = None
 
     @property
     def target_system(self):
@@ -334,6 +338,10 @@ class mavfile:
         '''default write method'''
         raise RuntimeError('no write() method supplied')
 
+    def record_write_error(self, error):
+        '''note a write which did not send the whole buffer'''
+        self.write_errors += 1
+        self.last_write_error = error
 
     def select(self, timeout):
         '''wait for up to timeout seconds for more data'''
@@ -896,7 +904,7 @@ class FakeSerial:
 
 class mavserial(mavfile):
     '''a serial mavlink port'''
-    def __init__(self, device, baud=115200, autoreconnect=False, source_system=255, source_component=0, use_native=default_native, force_connected=False):
+    def __init__(self, device, baud=115200, autoreconnect=False, source_system=255, source_component=0, use_native=default_native, force_connected=False, write_timeout=None):
         import serial
         if ',' in device and not os.path.exists(device):
             device, baud = device.split(',')
@@ -904,12 +912,15 @@ class mavserial(mavfile):
         self.device = device
         self.autoreconnect = autoreconnect
         self.force_connected = force_connected
+        # seconds write() may block for; None waits with no limit
+        self.write_timeout = write_timeout
         # we rather strangely set the baudrate initially to 1200, then change to the desired
         # baudrate. This works around a kernel bug on some Linux kernels where the baudrate
         # is not set correctly
         try:
             self.port = serial.Serial(self.device, 1200, timeout=0,
-                                      dsrdtr=False, rtscts=False, xonxoff=False)
+                                      dsrdtr=False, rtscts=False, xonxoff=False,
+                                      write_timeout=write_timeout)
         except serial.SerialException as e:
             if not force_connected:
                 raise e
@@ -954,9 +965,18 @@ class mavserial(mavfile):
         return ret
 
     def write(self, buf):
+        import serial
         try:
-            return self.port.write(bytes(buf))
-        except Exception:
+            data = bytes(buf)
+            sent = self.port.write(data)
+            if sent is not None and sent < len(data):
+                self.record_write_error(OSError("short write: %u of %u bytes" % (sent, len(data))))
+            return sent
+        except Exception as e:
+            self.record_write_error(e)
+            if self.write_timeout is not None and isinstance(e, serial.SerialTimeoutException):
+                # the port is still there, it just did not take the bytes in time
+                return -1
             if not self.portdead:
                 print("Device %s is dead" % self.device)
             self.portdead = True
@@ -969,7 +989,8 @@ class mavserial(mavfile):
         try:
             try:
                 newport = serial.Serial(self.device, self.baud, timeout=0,
-                                        dsrdtr=False, rtscts=False, xonxoff=False)
+                                        dsrdtr=False, rtscts=False, xonxoff=False,
+                                        write_timeout=self.write_timeout)
             except serial.SerialException as e:
                 if not self.force_connected:
                     raise e
@@ -1181,6 +1202,23 @@ class mavmcast(mavfile):
         return m
     
 
+def send_within(sock, buf, timeout):
+    '''send all of buf on a non-blocking socket, waiting up to timeout seconds
+    for room in its buffer.  Returns the number of bytes sent'''
+    view = memoryview(buf)
+    sent = 0
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            sent += sock.send(view[sent:])
+        except BlockingIOError:
+            pass
+        remaining = deadline - time.monotonic()
+        if sent == len(view) or remaining <= 0:
+            return sent
+        select.select([], [sock], [], remaining)
+
+
 class mavtcp(mavfile):
     '''a TCP mavlink socket'''
     def __init__(self,
@@ -1190,13 +1228,17 @@ class mavtcp(mavfile):
                  source_component=0,
                  retries=6,
                  reconnect_delay=1,
-                 use_native=default_native):
+                 use_native=default_native,
+                 write_timeout=None):
         a = device.split(':')
         if len(a) != 2:
             raise ValueError("TCP ports must be specified as host:port")
         self.destination_addr = (a[0], int(a[1]))
 
         self.autoreconnect = autoreconnect
+        # seconds write() may wait to send a whole message; None sends
+        # once and does not wait:
+        self.write_timeout = write_timeout
 
         self.retries = retries
         # seconds to wait between connection attempts.  A peer which is
@@ -1271,13 +1313,21 @@ class mavtcp(mavfile):
             except socket.error as e:
                 pass
         if self.port is None:
-            return
+            self.record_write_error(OSError(errno.ENOTCONN, "not connected"))
+            return -1
         try:
-            self.port.send(buf)
+            if self.write_timeout is None:
+                sent = self.port.send(buf)
+            else:
+                sent = send_within(self.port, buf, self.write_timeout)
         except socket.error as e:
+            self.record_write_error(e)
             if e.errno in [ errno.ECONNRESET, errno.EPIPE ]:
                 self.handle_disconnect()
-            pass
+            return -1
+        if sent < len(buf):
+            self.record_write_error(OSError("short write: %u of %u bytes" % (sent, len(buf))))
+        return sent
 
     def reconnect(self):
         if self.autoreconnect:
@@ -1296,11 +1346,13 @@ class mavuds(mavtcp):
                  source_system=255,
                  source_component=0,
                  retries=6,
-                 use_native=default_native):
+                 use_native=default_native,
+                 write_timeout=None):
         if not device:
             raise ValueError("Unix domain socket path must be specified")
         self.destination_addr = device
         self.autoreconnect = autoreconnect
+        self.write_timeout = write_timeout
         self.retries = retries
         self.do_connect()
 
@@ -2069,7 +2121,7 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
                        dialect=None, autoreconnect=False, zero_time_base=False,
                        retries=3, reconnect_delay=1, use_native=default_native,
                        force_connected=False, progress_callback=None,
-                       udp_timeout=0, **opts):
+                       udp_timeout=0, write_timeout=None, **opts):
     '''open a serial, UDP, TCP, Unix domain socket or file mavlink connection'''
     global mavfile_global
 
@@ -2086,7 +2138,8 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
                       source_component=source_component,
                       retries=retries,
                       reconnect_delay=reconnect_delay,
-                      use_native=use_native)
+                      use_native=use_native,
+                      write_timeout=write_timeout)
     if device.startswith('tcpin:'):
         return mavtcpin(device[6:], source_system=source_system, source_component=source_component, retries=retries, use_native=use_native)
     if device.startswith('uds:'):
@@ -2095,14 +2148,16 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
                       source_system=source_system,
                       source_component=source_component,
                       retries=retries,
-                      use_native=use_native)
+                      use_native=use_native,
+                      write_timeout=write_timeout)
     if device.startswith('unix:'):
         return mavuds(device[5:],
                       autoreconnect=autoreconnect,
                       source_system=source_system,
                       source_component=source_component,
                       retries=retries,
-                      use_native=use_native)
+                      use_native=use_native,
+                      write_timeout=write_timeout)
     if device.startswith('udpin:'):
         return mavudp(device[6:], input=True, source_system=source_system, source_component=source_component, use_native=use_native, timeout=udp_timeout)
     if device.startswith('udpout:'):
@@ -2175,7 +2230,8 @@ def mavlink_connection(device, baud=115200, source_system=255, source_component=
                      source_component=source_component,
                      autoreconnect=autoreconnect,
                      use_native=use_native,
-                     force_connected=force_connected)
+                     force_connected=force_connected,
+                     write_timeout=write_timeout)
 
 class periodic_event:
     '''a class for fixed frequency events'''
