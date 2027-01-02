@@ -614,6 +614,22 @@ class MAVWPTest(unittest.TestCase):
                 ])
                 self.assertEqual(loader.view_list(), [[0, 1], [3, 4]])
 
+    def test_do_jump_outside_mission(self):
+        '''a path ends at a DO_JUMP whose target is not in the mission'''
+        WP = mavutil.mavlink.MAV_CMD_NAV_WAYPOINT
+        JUMP = mavutil.mavlink.MAV_CMD_DO_JUMP
+        for target in [-1, 4, 20, float('nan'), float('inf')]:
+            with self.subTest(target=target):
+                loader = self.make_mission([
+                    (WP, -35.0, 149.0),     # 0
+                    (WP, -35.1, 149.0),     # 1
+                    (JUMP, 0, 0),           # 2
+                    (WP, -35.2, 149.0),     # 3
+                ])
+                loader.wp(2).param1 = target
+                self.assertEqual(loader.view_list(), [[0, 1], [3]])
+                self.assertEqual([len(p) for p in loader.polygon_list()], [2, 1])
+
 class RallyTest(unittest.TestCase):
     '''tests functions related to loading waypoints and transferring them
     via the mission-item-protocol'''
