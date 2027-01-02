@@ -379,6 +379,8 @@ class MissionItemProtocol(object):
                 continue
             done.add(idx)
             if w.command == mavutil.mavlink.MAV_CMD_DO_JUMP:
+                if not 0 <= w.param1 < self.count():
+                    return ret
                 idx = int(w.param1)
                 w = self.wp(idx)
                 if self.is_location_wp(w):
