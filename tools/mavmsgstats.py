@@ -40,22 +40,16 @@ def show_stats(logfile):
     pairs = []
 
     if filename.endswith("tlog"):
-        counts = {}
-        names = []
         while True:
             m = mlog.recv_match()
             if m is None:
                 break
             t = m.get_type()
-            if t not in counts:
-                sizes[t] = m._header.mlen
-                counts[t] = 0
-                names.append(t)
-            counts[t] += 1
+            sizes[t] = sizes.get(t, 0) + m._header.mlen
+        names = sizes.keys()
         for (name, size) in sizes.items():
-            size_for_this_message = size * counts[name]
-            pairs.append((name, size_for_this_message))
-            total_size += size_for_this_message
+            pairs.append((name, size))
+            total_size += size
 
     else:
 
