@@ -48,7 +48,8 @@ global_link_id = 0
 # signing stream timestamps for each secret key, shared by all connections using
 # that key so that a signed packet replayed on another link (or after a
 # reconnect) is rejected. Senders sharing a key must therefore differ in at
-# least one of link ID, system ID and component ID
+# least one of link ID, system ID and component ID, and a packet received on
+# several connections is only accepted on the first one to parse it
 global_stream_timestamps: dict[bytes, dict[tuple[int, int, int], int]] = {}
 
 # Use a globally-set MAVLink dialect if one has been specified as an environment variable.
@@ -861,7 +862,8 @@ class mavfile:
             link_id = global_link_id
             global_link_id = min(global_link_id + 1, 255)
         self.mav.signing.link_id = link_id
-        if secret_key is not None:
+        # reading a log again is not a replay
+        if secret_key is not None and not isinstance(self, mavlogfile):
             self.mav.signing.stream_timestamps = global_stream_timestamps.setdefault(bytes(secret_key), {})
         if initial_timestamp is None:
             # timestamp is time since 1/1/2015
