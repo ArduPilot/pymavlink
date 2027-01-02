@@ -11,12 +11,13 @@ from pymavlink.dialects.v20 import common as mavlink2
 
 
 KEY = bytes(range(32))
+OTHER_KEY = bytes(range(32, 64))
 STREAM_LINK_ID = 7
 
 
-def signed_command_long(timestamp):
+def signed_command_long(timestamp, key=KEY):
     tx = mavlink2.MAVLink(None, srcSystem=255, srcComponent=190)
-    tx.signing.secret_key = KEY
+    tx.signing.secret_key = key
     tx.signing.link_id = STREAM_LINK_ID
     tx.signing.sign_outgoing = True
     tx.signing.timestamp = timestamp
@@ -29,8 +30,12 @@ def parsed_types(conn, frame):
     return [m.get_type() for m in conn.mav.parse_buffer(bytearray(frame)) or []]
 
 
+def current_timestamp():
+    return int((time.time() - 1420070400) * 100 * 1000)
+
+
 def test_replay_rejected_on_second_connection():
-    timestamp = int((time.time() - 1420070400) * 100 * 1000)
+    timestamp = current_timestamp()
     frame = signed_command_long(timestamp)
     links = [
         mavutil.mavlink_connection("udpin:127.0.0.1:0")
@@ -45,6 +50,37 @@ def test_replay_rejected_on_second_connection():
         assert parsed_types(links[0], frame) == ["BAD_DATA"]
         # ... and so is the same packet replayed on another link
         assert parsed_types(links[1], frame) == ["BAD_DATA"]
+    finally:
+        for conn in links:
+            conn.close()
+
+
+def test_replay_rejected_after_reconnect():
+    frame = signed_command_long(current_timestamp() + 1)
+    for expected in ("COMMAND_LONG", "BAD_DATA"):
+        conn = mavutil.mavlink_connection("udpin:127.0.0.1:0")
+        try:
+            conn.setup_signing(KEY)
+            assert parsed_types(conn, frame) == [expected]
+        finally:
+            conn.close()
+
+
+def test_different_keys_do_not_share_timestamps():
+    timestamp = current_timestamp() + 2
+    links = [
+        mavutil.mavlink_connection("udpin:127.0.0.1:0")
+        for _ in range(2)
+    ]
+    try:
+        for conn, key in zip(links, (KEY, OTHER_KEY)):
+            conn.setup_signing(key)
+
+        newer = signed_command_long(timestamp, KEY)
+        older = signed_command_long(timestamp - 1, OTHER_KEY)
+        assert parsed_types(links[0], newer) == ["COMMAND_LONG"]
+        # same link, system and component IDs, but a different key
+        assert parsed_types(links[1], older) == ["COMMAND_LONG"]
     finally:
         for conn in links:
             conn.close()
